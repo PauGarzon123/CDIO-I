@@ -136,7 +136,7 @@ def download_all(items, n_fils=4, out_dir=OUTPUT_DIR):
     """Descarrega green i nir de totes les imatges repartint les descàrregues entre n_fils fils.
     Retorna la llista de rutes dels fitxers."""
     #llista de totes les feines a fer: una per cada (imatge, banda)
-    feines = [(item, band) for item in items for band in ["green", "nir"]]
+    feines = [(item, band) for item in items for band in ["red","green","blue", "nir"]]
 
     #funció que fa UNA feina; és la que executarà cada fil
     def fes_feina(feina):
