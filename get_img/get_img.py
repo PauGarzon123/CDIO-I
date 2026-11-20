@@ -3,7 +3,7 @@ import geopandas as gpd  #per llegir el polygon.geojson
 import json  #per llegir el config.json
 from tqdm import tqdm  #barra de progrés als bucles
 import pprint  #imprimir llistes i diccionaris ben formatats
-from collections import Counter  #diccionari que compta coses sol
+from collections import Counter, defaultdict  #diccionari que compta coses sol + agrupar per satèl·lit
 from pathlib import Path  #per treballar amb rutes de fitxers
 from datetime import date  #per restar dates (dies del període)
 import time  #cronòmetre per mesurar el temps
@@ -12,20 +12,15 @@ import rasterio  #per llegir i escriure imatges geogràfiques (GeoTIFF)
 from rasterio.mask import mask  #per retallar una imatge amb el polígon
 from rasterio.windows import from_bounds  #per passar coordenades en metres a files/columnes
 import matplotlib.pyplot as plt  #per fer les figures RGB
-from ndwi import calculate_ndwi  #la nostra funció del NDWI (ndwi.py)
-import pickle  #per desar variables de Python a un fitxer i recuperar-les després
-import numpy as np  #per operar amb matrius (comptar píxels d'aigua)
 from concurrent.futures import ThreadPoolExecutor  #per repartir feines entre diversos fils
-from concurrent.futures import ProcessPoolExecutor  #per repartir feines entre diversos processos (nuclis)
 
 #__file__ es la ruta del propi tasca2.py , parent es la carpeta major
 #BASE_DIR es desde la carpeta tasca2 --> busca `polygon o config`
 BASE_DIR = Path(__file__).resolve().parent
 POLYGON_FILE = BASE_DIR / "polygon.geojson"
 CONFIG_FILE = BASE_DIR / "config.json"
-OUTPUT_DIR = BASE_DIR / "imatges"  #aqui es desen els GeoTIFF green i nir
+OUTPUT_DIR = BASE_DIR / "imatges"  #aqui es desen els GeoTIFF retallats
 RGB_DIR = BASE_DIR / "rgb"  #aqui es desen els PNG en color real
-NDWI_DIR = BASE_DIR.parent / "calc_ndwi" / "output"
 
 #impressora "bonica" amb sagnat de 4 espais, s'usa amb pp.pprint(...)
 pp = pprint.PrettyPrinter(indent=4)
@@ -74,7 +69,7 @@ def search_catalog(catalog, max_cloud=None):
     for it in items:
         props = it.properties or {}
         #Mirem si tenen per request de platform o satellite:id , un dels dos
-        platform = props.get("platform") or props.get("satellite:id") or "unknown"
+        platform = (props.get("platform") or props.get("satellite:id") or "unknown").lower()
         # +1 a platform (sentinel A/B/C)
         platform_counter[platform] += 1
 
@@ -90,10 +85,61 @@ def search_catalog(catalog, max_cloud=None):
     return items, platform_counter
 
 
+# NOU: Selecció de 10 dates diferents sense núvols garantint Sentinel-2A, 2B i 2C
+def seleccionar_10_dates(items):
+    """Selecciona 10 dates diferents sense núvols garantint almenys 1 imatge de Sentinel-2A, 2B i 2C."""
+    #ordenem les imatges de menys a més núvols
+    items_ordenats = sorted(items, key=lambda it: it.properties.get("eo:cloud_cover", 100))
+
+    per_satellit = defaultdict(list)
+    dates_vistes = set()
+
+    for it in items_ordenats:
+        #descartem passades incompletes amb píxels sense dada
+        if it.properties.get("s2:nodata_pixel_percentage", 0) > 10:
+            continue
+
+        #evitem repetir la mateixa data
+        data_str = it.datetime.strftime("%Y-%m-%d")
+        if data_str in dates_vistes:
+            continue
+
+        plat = (it.properties.get("platform") or it.properties.get("satellite:id") or "").lower()
+        if plat in ["sentinel-2a", "sentinel-2b", "sentinel-2c"]:
+            per_satellit[plat].append(it)
+            dates_vistes.add(data_str)
+
+    #garantim com a mínim 1 data per a cadascun: 2A, 2B i 2C
+    seleccionats = []
+    for plat in ["sentinel-2a", "sentinel-2b", "sentinel-2c"]:
+        if not per_satellit[plat]:
+            raise RuntimeError(
+                f"No s'ha trobat cap imatge sense núvols per a {plat}. "
+                "Revisa el rang de dates del config.json (cal 2025-2026 per a 2C) o puja MAX_CLOUD_COVER_PERCENTAGE."
+            )
+        seleccionats.append(per_satellit[plat].pop(0))
+
+    #omplim fins a arribar a 10 dates diferents amb les que tenen menys núvols
+    resta = per_satellit["sentinel-2a"] + per_satellit["sentinel-2b"] + per_satellit["sentinel-2c"]
+    resta.sort(key=lambda it: it.properties.get("eo:cloud_cover", 100))
+
+    for it in resta:
+        if len(seleccionats) >= 10:
+            break
+        seleccionats.append(it)
+
+    #ordenem cronològicament per data
+    seleccionats.sort(key=lambda it: it.datetime)
+    return seleccionats
+
+
 def download_band(item, band, out_dir=OUTPUT_DIR):
     """Descarrega només el tros de la banda que cau dins del polígon i el desa com a GeoTIFF."""
+    #compatibilitat de noms d'assets per si s'usa copernicus (B04, B03, B02, B08)
+    mapa_copernicus = {"red": "B04", "green": "B03", "blue": "B02", "nir": "B08"}
+    asset_key = band if band in item.assets else mapa_copernicus[band]
     #URL del fitxer de la banda (ex: .../B03.tif per green)
-    href = item.assets[band].href
+    href = item.assets[asset_key].href
     #out_dir per defecte és imatges/, el benchmark en fa servir una altra de temporal
     out_dir.mkdir(parents=True, exist_ok=True) #Crea carpeta de imatges i si ja existeix no dona error
     #nom del fitxer de sortida: id de la imatge + banda
@@ -133,10 +179,10 @@ def download_band(item, band, out_dir=OUTPUT_DIR):
 
 
 def download_all(items, n_fils=4, out_dir=OUTPUT_DIR):
-    """Descarrega green i nir de totes les imatges repartint les descàrregues entre n_fils fils.
+    """Descarrega red, green, blue i nir de totes les imatges repartint les descàrregues entre n_fils fils.
     Retorna la llista de rutes dels fitxers."""
     #llista de totes les feines a fer: una per cada (imatge, banda)
-    feines = [(item, band) for item in items for band in ["red","green","blue", "nir"]]
+    feines = [(item, band) for item in items for band in ["red", "green", "blue", "nir"]]
 
     #funció que fa UNA feina; és la que executarà cada fil
     def fes_feina(feina):
@@ -180,95 +226,14 @@ def save_rgb(item, marge_m=2000):
     aoi.boundary.plot(ax=ax, color="red", linewidth=1)
     #al títol posem el % de núvols de la imatge
     ax.set_title(f"{item.id} | núvols: {item.properties['eo:cloud_cover']:.1f} %")
-    ax.set_xlabel("x (m, UTM 31N)")
-    ax.set_ylabel("y (m, UTM 31N)")
+    ax.set_xlabel("x (m, UTM)")
+    ax.set_ylabel("y (m, UTM)")
     #desem com a PNG, bbox_inches="tight" treu el marge blanc que sobra
     fig.savefig(out_path, dpi=150, bbox_inches="tight")
     #tanquem la figura per alliberar memòria
     plt.close(fig)
 
     return out_path
-
-def save_ndwi(item):
-    NDWI_DIR.mkdir(exist_ok=True)
-    out_path = NDWI_DIR / f"{item.id}_ndwi.png"
-    green_path = OUTPUT_DIR / f"{item.id}_green.tif"
-    nir_path = OUTPUT_DIR / f"{item.id}_nir.tif"
-
-    if not green_path.exists() or not nir_path.exists():
-        download_band(item, "green")
-        download_band(item, "nir")
-
-    with rasterio.open(green_path) as src_g, rasterio.open(nir_path) as src_n:
-        green = src_g.read(1)
-        nir = src_n.read(1)
-        bounds = src_g.bounds
-
-    ndwi = calculate_ndwi(green, nir)
-    gdf = gpd.read_file(POLYGON_FILE)
-    with rasterio.open(green_path) as src:
-        aoi = gdf.to_crs(src.crs)
-
-    extent = (bounds.left, bounds.right, bounds.bottom, bounds.top)
-
-    fig, ax = plt.subplots(figsize = (10, 6))
-    im = ax.imshow(ndwi, cmap="YlGnBu", vmin = -1, vmax = 1, extent = extent)
-    aoi.boundary.plot(ax = ax, color ="red", linewidth = 1)
-
-    cbar = fig.colorbar(im, ax = ax, fraction = 0.046, pad = 0.04)
-    cbar.set_label("NDWI")
-
-    ax.set_title(f"NDWI | {item.id} | Núvols: {item.properties['eo:cloud_cover']:.1f} %")
-    ax.set_xlabel("x (m, UTM 31N)")
-    ax.set_ylabel("y (m, UTM 31N)")
-
-    fig.savefig(out_path, dpi = 150, bbox_inches = "tight")
-    plt.close(fig)
-
-    return out_path
-
-def save_ndwi_tif(item):
-    """Calcula el NDWI d'una imatge i el desa com a GeoTIFF, amb la mateixa posició al mapa que les bandes."""
-    NDWI_DIR.mkdir(exist_ok=True)
-    out_path = NDWI_DIR / f"{item.id}_ndwi.tif"
-    #download_band ja retorna la ruta, i si el fitxer ja hi és no el torna a baixar
-    green_path = download_band(item, "green")
-    nir_path = download_band(item, "nir")
-
-    #llegim les dues bandes i ens guardem el profile (la fitxa tècnica) de green
-    with rasterio.open(green_path) as src_g, rasterio.open(nir_path) as src_n:
-        green = src_g.read(1)
-        nir = src_n.read(1)
-        profile = src_g.profile
-
-    ndwi = calculate_ndwi(green, nir)
-
-    #mateixa fitxa que green (mida, crs, transform) però canviant el que és diferent:
-    #float32 perquè el NDWI té decimals (entre -1 i 1), i nodata NaN en lloc de 0
-    #(0 és un NDWI vàlid, no pot voler dir "sense dades")
-    profile.update(dtype="float32", nodata=np.nan, count=1)
-
-    with rasterio.open(out_path, "w", **profile) as dst:
-        #float64 -> float32: ocupa la meitat i la precisió sobra per a valors entre -1 i 1
-        dst.write(ndwi.astype("float32"), 1)
-
-    return out_path, ndwi
-
-
-def ndwi_all(items, n_processos=4):
-    """Calcula i desa el NDWI de totes les imatges repartint-les entre n_processos processos.
-    Retorna una llista de (ruta del GeoTIFF, matriu NDWI), una per imatge."""
-    #ProcessPoolExecutor crea n_processos processos, cadascun amb el seu propi Python
-    #a diferència dels fils, no comparteixen memoria: cada item s'envia al procés empaquetat amb pickle
-    #per això la funció que repartim (save_ndwi_tif) ha d'estar definida a dalt de tot del fitxer
-    with ProcessPoolExecutor(max_workers=n_processos) as executor:
-        #igual que a download_all: fa save_ndwi_tif(item) per cada item i manté l'ordre
-        resultats = executor.map(save_ndwi_tif, items)
-        resultats = list(tqdm(resultats, total=len(items), desc=f"NDWI ({n_processos} processos)"))
-
-    #3) matriu del resultat plena de NaN, i només dividim on el denominador no és 0
-    #els píxels amb 0/0 (sense dades) es queden com a NaN, sense avisos
-    return resultats
 
 
 #part del programa que nomes executa si sexecuta tasca2.py, + per posar el argument descollir sentinel o element84
@@ -300,13 +265,19 @@ if __name__ == "__main__":
         estat = "OK" if despres <= abans else "ERROR"
         print(f"  {plataforma}: {abans} -> {despres} ({estat})")
 
+    # NOU: Seleccionem 10 dates diferents sense núvols garantint Sentinel-2A, 2B i 2C
+    items = seleccionar_10_dates(items)
+    print("\n10 dates seleccionades per a la calibració (amb 2A, 2B i 2C):")
+    for it in items:
+        print(f"  {it.datetime.strftime('%Y-%m-%d')} | {it.properties['platform']} | Núvols: {it.properties['eo:cloud_cover']:.2f} %")
+
     if items:
-        # Descarregar green i nir de totes les imatges, sumant el que ocupen
+        # Descarregar red, green, blue i nir de totes les imatges, sumant el que ocupen
         total_bytes = 0
         # Bytes rebuts per la targeta de xarxa i hora abans de començar
         net_inici = psutil.net_io_counters().bytes_recv
         t_inici = time.perf_counter()
-        #descarreguem green i nir de totes les imatges amb 4 fils alhora
+        #descarreguem red, green, blue i nir de totes les imatges amb 4 fils alhora
         for path in download_all(items, n_fils=4):
             #sumem el que ocupa el fitxer al disc
             total_bytes += path.stat().st_size
@@ -323,7 +294,7 @@ if __name__ == "__main__":
         #dividim per 1024**2 per transformar-ho a MB
         total_mb = total_bytes / 1024**2
 
-        print(f"Fitxers: {2 * len(items)} | Total: {total_mb:.2f} MB | Per imatge (green+nir): {total_mb / len(items) * 1024:.1f} KB")
+        print(f"Fitxers: {4 * len(items)} | Total: {total_mb:.2f} MB | Per imatge (4 bandes): {total_mb / len(items) * 1024:.1f} KB")
         print(f"Període: {months:.1f} mesos -> {total_mb / months:.2f} MB/mes")
         #regla de tres: MB/mes * N
         for n in [1, 6, 12, 24]:
@@ -340,31 +311,6 @@ if __name__ == "__main__":
             print(f"  {n:>2} mesos = {t_descarrega / months * n / 60:.1f} min")
         print(f"Temps total del programa: {time.perf_counter() - t_programa:.1f} s")
 
-    # 3.5) NDWI de totes les imatges filtrades: GeoTIFF per a cada una + resum en pickle
-    resum = []  #llista on anirem afegint un diccionari per imatge
-    #calculem tots els NDWI repartits entre 4 processos
-    #zip ajunta cada item amb el seu resultat (ndwi_all els retorna en el mateix ordre)
-    for item, (ndwi_path, ndwi) in zip(items, ndwi_all(items, n_processos=4)):
-        #np.isnan marca els píxels sense dades, ~ els inverteix (True = píxel vàlid)
-        valids = ~np.isnan(ndwi)
-        resum.append({
-            "id": item.id,
-            "data": item.datetime,
-            "satel·lit": item.properties["platform"],
-            "nuvols_%": item.properties["eo:cloud_cover"],
-            "fitxer_ndwi": ndwi_path.name,
-            #% de píxels amb dades dins del retall
-            "pixels_valids_%": valids.mean() * 100,
-            #% de píxels vàlids amb NDWI > 0 (aigua)
-            "aigua_%": (ndwi[valids] > 0).mean() * 100 if valids.any() else np.nan,
-        })
-
-    #"wb" = write binary: pickle desa bytes, no text
-    resum_path = NDWI_DIR / "resum_ndwi.pkl"
-    with open(resum_path, "wb") as f:
-        pickle.dump(resum, f)
-    print(f"NDWI desats: {len(resum)} GeoTIFF + {resum_path.name}")
-
     # Visualització RGB: la imatge amb menys núvols i la que en té més, per comprovar el filtre
     #només mirem imatges on el tile té dades gairebé sencer (algunes passades només en cobreixen un 7%)
     completes = [it for it in items_tots if it.properties["s2:nodata_pixel_percentage"] < 50]
@@ -373,6 +319,4 @@ if __name__ == "__main__":
     mes_nuvolosa = max(completes, key=lambda it: it.properties["eo:cloud_cover"])
     for item in [mes_neta, mes_nuvolosa]:
         rgb_path = save_rgb(item)
-        ndwi_path = save_ndwi(item)
         print(f"RGB desat: {rgb_path.name}")
-        print(f"NDWI desat: {ndwi_path.name}")

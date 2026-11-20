@@ -44,9 +44,9 @@ def show_geotiff(tif_path, downsample_normalize=True, title=""):
             error_y = abs(lat - target_lat) * y
             error_x= abs(lon - target_lon) * x
             error_total = math.hypot(error_x,error_y) # Distancia total
-            print(f"Error lat : {error_lat_m:.2f} m")
-            print(f"Error lon : {error_lon_m:.2f} m")
-            print(f"Error total (distancia): {error_total_m:.2f} m")
+            print(f"Error lat : {error_y:.2f} m")
+            print(f"Error lon : {error_x:.2f} m")
+            print(f"Error total (distancia): {error_total:.2f} m")
             
 
         cid = fig.canvas.mpl_connect('button_press_event', onclick)
