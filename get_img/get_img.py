@@ -311,12 +311,17 @@ if __name__ == "__main__":
             print(f"  {n:>2} mesos = {t_descarrega / months * n / 60:.1f} min")
         print(f"Temps total del programa: {time.perf_counter() - t_programa:.1f} s")
 
-    # Visualització RGB: la imatge amb menys núvols i la que en té més, per comprovar el filtre
-    #només mirem imatges on el tile té dades gairebé sencer (algunes passades només en cobreixen un 7%)
-    completes = [it for it in items_tots if it.properties["s2:nodata_pixel_percentage"] < 50]
-    #min/max amb key: compara les imatges pel seu % de núvols
-    mes_neta = min(completes, key=lambda it: it.properties["eo:cloud_cover"])
-    mes_nuvolosa = max(completes, key=lambda it: it.properties["eo:cloud_cover"])
-    for item in [mes_neta, mes_nuvolosa]:
+    # Visualització RGB: desem les 10 imatges seleccionades en format PNG
+    print("\nGenerant les 10 imatges RGB seleccionades:")
+
+    for i, item in enumerate(items, start=1):
         rgb_path = save_rgb(item)
-        print(f"RGB desat: {rgb_path.name}")
+
+        print(
+            f"  {i}/10 | {item.datetime.strftime('%Y-%m-%d')} | "
+            f"Sentinel: {item.properties['platform']} | "
+            f"Núvols: {item.properties['eo:cloud_cover']:.2f}% | "
+            f"Desat: {rgb_path.name}"
+        )
+
+    print(f"\nLes 10 imatges RGB s'han desat a: {RGB_DIR}")
