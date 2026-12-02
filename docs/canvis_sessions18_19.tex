@@ -6,6 +6,8 @@
 \usepackage[margin=2.2cm]{geometry}
 \usepackage{booktabs,graphicx,xcolor,enumitem,float,array}
 \usepackage[most]{tcolorbox}
+\usepackage{listings}
+\lstset{language=Python,basicstyle=\ttfamily\footnotesize,backgroundcolor=\color{gray!8},frame=single,rulecolor=\color{gray!40},breaklines=true,columns=fullflexible,keepspaces=true,showstringspaces=false,commentstyle=\color{green!35!black},keywordstyle=\color{blue!60!black},aboveskip=6pt,belowskip=6pt}
 \usepackage[colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
 \setlist{itemsep=2pt,topsep=4pt}
 \setlength{\parskip}{4pt}
@@ -30,6 +32,7 @@
       \item \fitxer{adquisicions/previsio.py} preveu la propera adquisició sobre l'EETAC creuant l'històric, els plans de l'ESA i els TLE, i hi afegeix els núvols i la latència.
       \item \fitxer{adquisicions/descarrega.py} resol l'exercici de la descàrrega a Troll i Svalbard.
     \end{itemize}
+  \item \textbf{Com funciona el codi:} explicació funció a funció a la secció~\ref{sec:codi}.
   \item \textbf{Canvi a codi existent:} una sola correcció a \fitxer{get\_img/utils.py}, a l'arrodoniment del clic (secció~\ref{sec:utils}).
   \item \textbf{Pendent:} la línia de costa amb les imatges distorsionades. Falta l'enllaç a les imatges del professor.
 \end{itemize}
@@ -230,6 +233,8 @@ A l'ESA (store-and-forward) & 12:21:34 & 12:26:02 \\
 \end{tabular}
 \end{center}
 El pas per Troll coincideix al segon amb el de la diapositiva. Amb l'enllaç de 10~Gbps, si l'estació reenvia mentre rep, les dades arriben a l'ESA pràcticament alhora. La diferència fins a les 6,6~h de latència real és el processament de L0 a L1C i L2A, més la publicació.
+
+\input{codi}
 
 \section{Canvi a \fitxer{utils.py} i coses a tenir en compte}\label{sec:utils}
 \begin{itemize}

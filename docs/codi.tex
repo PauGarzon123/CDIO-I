@@ -1,0 +1,197 @@
+\section{Com funciona el codi, funció a funció}\label{sec:codi}
+
+En aquesta secció es repassa què fa cada funció dels scripts nous i per què està feta així. Els fragments de codi estan una mica simplificats (sense els comentaris) perquè es llegeixin millor; el codi complet és als fitxers.
+
+\subsection{\fitxer{geometria.py}}
+
+\paragraph{Flux general.} El programa principal fa:
+\begin{enumerate}
+  \item una llista de tots els \fitxer{imatges/*.tif};
+  \item \texttt{mesura()} per a cada imatge (troba el centre i en calcula l'error);
+  \item \texttt{recalibra()} (correcció del biaix amb leave-one-out);
+  \item \texttt{desa\_recalibrades()};
+  \item \texttt{taula()} per als RMSE;
+  \item \texttt{figures()};
+  \item escriure els CSV.
+\end{enumerate}
+
+\paragraph{\texttt{info\_fitxer(path)}.} Treu la informació del nom del fitxer amb una expressió regular. Accepta L2A i L1C, perquè \fitxer{l1c.py} reutilitza aquest mateix codi.
+\begin{lstlisting}
+m = re.match(r"S2([ABC])_(\w{5})_(\d{4})(\d{2})(\d{2})_\d+_L(?:2A|1C)_(\w+)\.tif", nom)
+# S2B_44QKD_20250107_0_L2A_red.tif -> ('B', '44QKD', '2025-01-07', 'red')
+\end{lstlisting}
+
+\paragraph{\texttt{model\_tauler(p, x, y)}.} Model del creuament del tauler d'escacs, amb 6 paràmetres:\\ $p=(a,b,x_0,y_0,\theta,w)$
+\begin{itemize}
+  \item $a$: brillantor mitjana;
+  \item $b$: contrast (amb signe; indica quin parell de caselles és el blanc);
+  \item $(x_0,y_0)$: el centre, que és el que volem;
+  \item $\theta$: el gir del tauler respecte a la imatge;
+  \item $w$: l'amplada del desenfocament.
+\end{itemize}
+Primer es giren les coordenades als eixos del tauler, i després cada eix fa un esglaó suau amb \texttt{tanh}. El producte de dos esglaons dona les quatre caselles: $+\cdot+$ i $-\cdot-$ són clares, $+\cdot-$ i $-\cdot+$ són fosques.
+\begin{lstlisting}
+dx, dy = x - x0, y - y0
+u =  dx*cos(theta) + dy*sin(theta)      # eix 1 del tauler
+v = -dx*sin(theta) + dy*cos(theta)      # eix 2 del tauler
+return a + b * np.tanh(u/w) * np.tanh(v/w)
+\end{lstlisting}
+Fem servir \texttt{tanh} i no un esglaó brusc perquè el sensor fa la mitjana de la llum dins de cada píxel de 10~m i a més té desenfocament. Així el model és suau i \texttt{least\_squares} el pot optimitzar.
+
+\paragraph{\texttt{troba\_centre(img, valid, col0, fila0)}.}
+\begin{enumerate}
+  \item Agafa només els píxels vàlids a menys de 4,5 píxels del punt inicial, que és on hauria de ser el ground truth. Més lluny hi ha les vores del target i el terra, que el model no descriu.
+  \item Ajusta el model amb \texttt{scipy.optimize.least\_squares}, que minimitza $\sum (\text{model}-\text{imatge})^2$.
+  \item Ho prova dues vegades, amb $b$ positiu i negatiu (les dues orientacions possibles del blanc), i es queda amb l'ajust de menys error.
+  \item Els \texttt{bounds} impedeixen que el centre s'escapi més de 3 píxels del punt inicial i que el gir passi de $\pm 0{,}6$~rad.
+\end{enumerate}
+\begin{lstlisting}
+for signe in (1, -1):
+    p0 = [a0, signe*b0, col0, fila0, 0.0, 1.0]
+    res = least_squares(lambda p: model_tauler(p, x, y) - z, p0, bounds=(...))
+    if millor is None or res.cost < millor.cost:
+        millor = res
+\end{lstlisting}
+Les coordenades són de píxel \emph{continu}: el centre del píxel $(i,j)$ és $(j+0{,}5,\ i+0{,}5)$. És el mateix conveni que fa servir la transformació afí de \texttt{rasterio}, i per això després podem fer \texttt{src.transform * (col, fila)} directament.
+
+També retorna el \emph{residu} relatiu: l'error RMS de l'ajust dividit pel contrast. Si és petit (aquí 0,05--0,11), l'ajust és bo.
+
+\paragraph{\texttt{mesura(path)}.} És el cor del programa. Per a una imatge:
+\begin{lstlisting}
+gx, gy = warp_transform("EPSG:4326", src.crs, [TARGET_LON], [TARGET_LAT])  # GT a UTM
+col_gt, fila_gt = ~src.transform * (gx[0], gy[0])     # UTM -> pixel (transformada inversa)
+col, fila, residu = troba_centre(img, valid, col_gt, fila_gt)
+x, y = src.transform * (col, fila)                    # pixel -> UTM
+lon, lat = warp_transform(src.crs, "EPSG:4326", [x], [y])   # UTM -> lat/lon
+d_est, d_nord = desplacament_en(lat[0], lon[0])       # metres respecte al GT
+\end{lstlisting}
+\texttt{\textasciitilde src.transform} és la inversa de la transformació afí (passa de metres a píxels). Amb \texttt{--manual}, en lloc de \texttt{troba\_centre} es crida \texttt{clic\_centre}, que retorna el centre del píxel clicat.
+
+\paragraph{\texttt{desplacament\_en(lat, lon)}.} Converteix la diferència de graus a metres sobre el pla tangent al ground truth:
+\[
+\Delta_{est} = \Delta\lambda \cdot R\cos\varphi_0, \qquad \Delta_{nord} = \Delta\varphi \cdot R
+\]
+amb els angles en radians i $R=6\,371$~km. Per a distàncies de pocs metres l'error d'aquesta aproximació és negligible. No fem la resta en UTM directament perquè les imatges són de dues zones (43 i 44), amb les quadrícules girades l'una respecte de l'altra. En est/nord, totes les imatges són comparables.
+
+\paragraph{\texttt{rmse(valors)} i \texttt{taula(resultats)}.} \texttt{rmse} és $\sqrt{\frac{1}{N}\sum e_i^2}$. \texttt{taula} agrupa les 40 mesures per banda (10 cadascuna), per satèl·lit i totes juntes, i en calcula el RMSE.
+
+\paragraph{\texttt{recalibra(resultats)}.} Per a cada mesura calcula el biaix mitjà (est i nord) de les \emph{altres} dates, en la mateixa banda, i el resta:
+\begin{lstlisting}
+altres = [s for s in resultats if s["data"] != r["data"] and s["banda"] == r["banda"]]
+be = np.mean([s["d_est_m"] for s in altres])
+bn = np.mean([s["d_nord_m"] for s in altres])
+r["error_recal_m"] = math.hypot(r["d_est_m"] - be, r["d_nord_m"] - bn)
+\end{lstlisting}
+Si féssim servir també la data avaluada, la correcció ``sabria'' la resposta i el RMSE sortiria massa optimista. Això és la validació \emph{leave-one-out}.
+
+\paragraph{\texttt{desa\_recalibrades(resultats)}.} Escriu una còpia de cada GeoTIFF amb la transformació afí desplaçada. La correcció està en metres est/nord, però el fitxer està en UTM. Per això es passen a UTM dos punts (el ground truth i el ground truth desplaçat) i es resten: així es té en compte el gir de la quadrícula.
+\begin{lstlisting}
+xs, ys = warp_transform("EPSG:4326", src.crs, [lon0, lon_c], [lat0, lat_c])
+despl = Affine.translation(xs[1] - xs[0], ys[1] - ys[0])
+profile.update(transform=despl * src.transform)     # els pixels no es toquen
+\end{lstlisting}
+
+\paragraph{\texttt{prova\_sintetica()} (\texttt{--test}).} Comprova que el detector funciona amb imatges de centre conegut:
+\begin{enumerate}
+  \item Genera un tauler a resolució 5 vegades més fina (2~m), amb un centre i un gir aleatoris.
+  \item Fa la mitjana per blocs de $5\times5$ per simular els píxels de 10~m del sensor:\\ \texttt{img.reshape(16,5,16,5).mean(axis=(1,3))}.
+  \item Afegeix soroll gaussià del 3\,\%.
+  \item Hi passa el detector i compara el centre trobat amb el real.
+\end{enumerate}
+Sense aquesta prova no podríem saber si els 2,8~m que mesurem són error de Sentinel-2 o error del nostre mètode.
+
+\paragraph{\texttt{figures()}.} Genera \fitxer{targets.png} (les 10 imatges amb el GT i el centre detectat), \fitxer{desplacaments.png} (núvol est/nord) i \fitxer{error\_temporal.png}. A \texttt{imshow} es passa \texttt{extent=(0, ample, alt, 0)} perquè els píxels es dibuixin amb el mateix conveni de coordenades contínues que fa servir el detector.
+
+\subsection{\fitxer{l1c.py}}
+
+\paragraph{\texttt{baixa\_l1c(catalog, l2a\_id)}.} Busca i baixa el L1C equivalent a cada L2A:
+\begin{enumerate}
+  \item L'identificador del L1C és el mateix canviant \texttt{L2A} per \texttt{L1C}, i es demana al STAC d'Element84 (\texttt{get\_item}).
+  \item De l'ítem en treu \texttt{s2:product\_uri}, el nom oficial del producte (\texttt{S2B\_MSIL1C\_...SAFE}). D'aquest nom surt la carpeta del bucket de Google: \texttt{tiles/44/Q/KD/<nom>.SAFE/}.
+  \item \texttt{llista\_gcs()} demana a l'API de Google Cloud Storage la llista de fitxers d'aquella carpeta, per trobar el nom exacte dels JPEG2000 de cada banda (\texttt{\ldots\_B04.jp2} per a red, etc.).
+  \item Baixa \fitxer{MTD\_MSIL1C.xml} i en llegeix \texttt{QUANTIFICATION\_VALUE} (10000) i \texttt{RADIO\_ADD\_OFFSET} ($-1000$) amb \texttt{xml.etree}.
+  \item Retalla cada banda amb el polígon igual que \fitxer{get\_img.py}: \texttt{rasterio.mask(..., crop=True)}. Com que el JPEG2000 està dividit en blocs, \texttt{rasterio} només baixa els que toquen el polígon.
+\end{enumerate}
+
+\paragraph{\texttt{reflectancia\_l1c} i \texttt{reflectancia\_l2a}.}
+\begin{lstlisting}
+rho_toa = (dn + offset) / quant      # L1C: (DN - 1000) / 10000
+rho_boa = dn / 10000                 # L2A d'Element84: l'offset ja esta tret
+\end{lstlisting}
+
+\paragraph{\texttt{panells(img, valid, col, fila)}.} Mesura els quatre panells. Pren un quadrat de $3\times3$ píxels a 3 píxels en diagonal del creuament, en cada quadrant, i en fa la mitjana. Ordena els quatre valors: els dos més alts són el blanc i els dos més baixos el negre. El centre \texttt{(col, fila)} és el que ha trobat \texttt{geometria.mesura()} sobre la L2A. Com que la geometria és la mateixa, serveix també per a la L1C.
+
+\paragraph{\texttt{mascara\_target(...)}.} Retorna els píxels a menys de 7 píxels (70~m) del creuament. Són els que es fan servir per a la recta empírica: el target sencer, sense el terra de fora.
+
+\paragraph{Programa principal: les 5 parts.}
+\begin{enumerate}
+  \item \textbf{Mides:} mida dels JP2 de L1C (de la llista de Google) i dels COG de L2A (amb \texttt{requests.head}, que retorna \texttt{content-length} sense baixar el fitxer), i mida dels retalls a disc.
+  \item \textbf{Valors:} mínim i màxim de DN, i panells blanc i negre en reflectància per a cada banda (mitjana de les 10 dates).
+  \item \textbf{Geometria:} crida \texttt{geo.mesura()} sobre els fitxers L1C i L2A i compara les taules de RMSE. També calcula, imatge a imatge, quant es mou el centre entre els dos nivells.
+  \item \textbf{Subproductes:} compara els noms dels \emph{assets} dels dos ítems STAC amb operacions de conjunts (\texttt{a1 \& a2}, \texttt{a2 - a1}).
+  \item \textbf{Recta empírica:} per a cada banda, junta les parelles $(\rho_{TOA},\rho_{BOA})$ dels píxels del target i ajusta una recta amb \texttt{np.polyfit(x, y, 1)}. Per validar-la, repeteix l'ajust 10 vegades, cada vegada deixant fora una data, i calcula l'error sobre la data que ha quedat fora.
+\end{enumerate}
+
+\subsection{\fitxer{adquisicions/previsio.py}}
+
+\paragraph{\texttt{config.json}.} \texttt{POINT} és l'EETAC en [lon, lat]. \texttt{NOW} permet fixar l'``ara'' (per repetir un càlcul); si és \texttt{null}, es fa servir l'hora actual.
+
+\paragraph{\texttt{historic()}.} Consulta el STAC d'Element84 per trams de 120 dies (com fa el professor, per no sobrecarregar el servidor). De cada ítem en guarda:
+\begin{itemize}
+  \item el satèl·lit;
+  \item l'hora de captura (\texttt{datetime});
+  \item l'òrbita relativa (es treu del nom del producte, \texttt{\_R008\_});
+  \item els núvols;
+  \item l'hora de publicació (\texttt{created}).
+\end{itemize}
+Un mateix pas surt en dos tiles quan l'EETAC cau a la zona de solapament. Per no comptar-lo dues vegades s'arrodoneix l'hora al minut i s'eliminen els duplicats per satèl·lit i minut (\texttt{drop\_duplicates}). La latència és \texttt{created - datetime}.
+
+\paragraph{\texttt{previsio\_historica(df)}.} Per a cada parell (satèl·lit, òrbita) agafa l'última data i hi suma 10, 20, 30\ldots{} dies fins a l'horitzó. Descarta els parells que fa més de 40 dies que no apareixen (per exemple, l'òrbita 51, que gairebé mai cobreix l'EETAC).
+
+\paragraph{\texttt{plans()}.} Llegeix els KML de l'ESA amb \texttt{xml.etree}, com el \fitxer{plan\_parser.py} del professor. Per a cada \texttt{Placemark} en treu l'inici, el final, el polígon i el mode (\texttt{NOBS} = observació nominal), i es queda amb els que contenen l'EETAC (\texttt{Polygon.contains(Point)}). Com que els plans de dues setmanes es solapen, s'eliminen els duplicats.
+
+\paragraph{\texttt{angle\_maxim\_nadir()}.} Calcula fins a quin angle fora de la vertical del satèl·lit el punt encara cau dins la franja de 290~km. Amb $\gamma = 145/R$ (angle al centre de la Terra):
+\[
+\eta_{max} = \arctan\frac{R\sin\gamma}{R + h - R\cos\gamma} = 10{,}4^\circ \qquad (h = 786\text{ km})
+\]
+
+\paragraph{\texttt{passos\_tle(tles)}.} És la part de mecànica orbital.
+\begin{enumerate}
+  \item Crea un satèl·lit SGP4 per a cada TLE (\texttt{EarthSatellite}) i calcula la seva posició cada 20~s durant 16 dies, tot de cop (vectoritzat amb \texttt{numpy}).
+  \item L'angle fora del nadir $\eta$ és l'angle entre el vector satèl·lit$\to$centre de la Terra i el vector satèl·lit$\to$EETAC:
+\begin{lstlisting}
+a_terra = -p_sat                     # del satel.lit al centre de la Terra
+a_lloc  = p_lloc - p_sat             # del satel.lit a l'EETAC
+cos_eta = sum(a_terra*a_lloc) / (|a_terra| * |a_lloc|)
+\end{lstlisting}
+  \item Busca els mínims locals de $\eta$ (el moment de màxima aproximació de cada pas) i només els accepta si el satèl·lit és per sobre de l'horitzó. Si no, l'EETAC pot estar a les antípodes, darrere de la Terra, on l'angle també és petit.
+  \item Per a cada pas guarda tres condicions:
+    \begin{itemize}
+      \item si és dins la franja ($\eta\le 10{,}4^\circ$);
+      \item si és de dia (elevació del Sol $>0$, amb les efemèrides \fitxer{de421.bsp});
+      \item si és descendent (la latitud del satèl·lit baixa).
+    \end{itemize}
+    Sentinel-2 només fotografia en passos descendents de dia.
+\end{enumerate}
+
+\paragraph{Creuament de les tres fonts.} Per a cada pas bo del TLE es busca:
+\begin{itemize}
+  \item un segment del pla de l'ESA del mateix satèl·lit que el contingui. La comparació es fa contra tot l'interval, perquè l'inici del segment és quan el satèl·lit comença a fotografiar (molt més al nord), no quan passa per l'EETAC;
+  \item una data de la previsió històrica a menys d'1~h.
+\end{itemize}
+Si el pla no arriba fins a aquella data, la columna diu ``sense pla''.
+
+\paragraph{\texttt{previsio\_meteo(dates)}.} Demana a l'API d'Open-Meteo (gratuïta, sense clau) la nuvolositat horària dels propers 16 dies a l'EETAC i n'agafa la de l'hora de cada pas.
+
+\paragraph{Latència.} Mediana i percentil 90 de \texttt{created - datetime} dels últims 6 mesos. L'hora de disponibilitat és l'hora del pas més aquesta latència.
+
+\subsection{\fitxer{adquisicions/descarrega.py}}
+\paragraph{\texttt{passos(sat, ts, lloc, inici, hores, mascara)}.} Fa servir \texttt{EarthSatellite.find\_events} de skyfield, que retorna els instants d'entrada (0), de culminació (1) i de sortida (2) per sobre d'una elevació. D'aquí surten les parelles (entrada, sortida) de cada pas per Troll o per Svalbard.
+
+\paragraph{\texttt{calcula(...)}.}
+\begin{enumerate}
+  \item Volum $= 0{,}05 \times 6500 \times 300$~MB; en bits, $\times 8$.
+  \item Primer pas per Troll després de l'adquisició: el que s'hi baixa és $\min(\text{volum},\ \text{durada}\times 560)$.
+  \item Si en queda, busca el primer pas per Svalbard posterior al de Troll. L'hora final és l'inici d'aquell pas més $\text{resta}/560$.
+  \item ESA: amb \emph{store-and-forward} se suma $\text{últim tros}/10\,000$~s; amb \emph{streaming}, l'hora és la mateixa que a terra.
+\end{enumerate}
