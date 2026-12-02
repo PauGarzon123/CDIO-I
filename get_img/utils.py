@@ -3,6 +3,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import math
 import re
+import csv
 
 from pathlib import Path
 from collections import defaultdict
@@ -12,8 +13,8 @@ from rasterio.warp import transform as warp_transform
 # =====================================================
 # CONFIGURACIÓN
 # =====================================================
-
-IMAGES_DIR = Path("/home/cbltic/CDIO-I/get_img/imatges")
+BASE_DIR = Path(__file__).resolve().parent
+IMAGES_DIR = BASE_DIR / "imatges"
 
 # Ground Truth
 TARGET_LAT = 17.034261
@@ -83,12 +84,12 @@ def identify_satellite(filename):
 # SELECCIONAR PUNTO Y CALCULAR ERROR
 # =====================================================
 
+
 def calculate_error(tif_path):
 
     with rasterio.open(tif_path) as src:
 
         img = src.read(1)
-
         transform = src.transform
         src_crs = src.crs
 
@@ -103,13 +104,19 @@ def calculate_error(tif_path):
 
         ax.set_title(
             f"{tif_path.name}\n"
-            "Selecciona el punto correspondiente al Ground Truth"
+            "Selecciona el centro del calibration target"
         )
 
         selected = []
-
-        # Máscara de píxeles válidos
         valid_mask = src.read_masks(1)
+
+        # Transformar Ground Truth al CRS de la imagen
+        gt_x, gt_y = warp_transform(
+            "EPSG:4326",
+            src_crs,
+            [TARGET_LON],
+            [TARGET_LAT]
+        )
 
         def onclick(event):
 
@@ -126,17 +133,16 @@ def calculate_error(tif_path):
                     0 <= y_pix < img.shape[0]):
                 return
 
-            # Comprobar que el píxel contiene datos válidos
             if valid_mask[y_pix, x_pix] == 0:
                 print("Píxel sin datos. Selecciona otro.")
                 return
 
-            # Coordenadas del centro del píxel
+            # Centro del píxel en coordenadas proyectadas
             x_proj, y_proj = rasterio.transform.xy(
                 transform, y_pix, x_pix
             )
 
-            # Transformar coordenadas a EPSG:4326
+            # Transformar a coordenadas geográficas
             lons, lats = warp_transform(
                 src_crs,
                 "EPSG:4326",
@@ -147,23 +153,39 @@ def calculate_error(tif_path):
             lon = lons[0]
             lat = lats[0]
 
-            # Calcular distancia respecto al Ground Truth
+            # Error geográfico en metros
             error = haversine_distance(
-                lat,
-                lon,
-                TARGET_LAT,
-                TARGET_LON
+                lat, lon,
+                TARGET_LAT, TARGET_LON
             )
 
-            selected.append(error)
+            # Desplazamiento respecto al Ground Truth
+            dx = x_proj - gt_x[0]
+            dy = y_proj - gt_y[0]
+
+            result = {
+                "filename": tif_path.name,
+                "pixel_x": x_pix,
+                "pixel_y": y_pix,
+                "latitude": lat,
+                "longitude": lon,
+                "x_projected": x_proj,
+                "y_projected": y_proj,
+                "dx": dx,
+                "dy": dy,
+                "error_m": error
+            }
+
+            selected.append(result)
 
             print("\n----------------------------------------")
             print(f"Archivo: {tif_path.name}")
             print(f"Pixel: ({x_pix}, {y_pix})")
             print(f"Latitud: {lat:.8f}")
             print(f"Longitud: {lon:.8f}")
-            print(f"Ground Truth: ({TARGET_LAT}, {TARGET_LON})")
-            print(f"Error: {error:.3f} m")
+            print(f"Desplazamiento X: {dx:.3f} m")
+            print(f"Desplazamiento Y: {dy:.3f} m")
+            print(f"Error geométrico: {error:.3f} m")
             print("----------------------------------------")
 
             plt.close(fig)
@@ -176,7 +198,6 @@ def calculate_error(tif_path):
         plt.show()
 
         return selected[0] if selected else None
-
 
 # =====================================================
 # CALCULAR RMSE
@@ -191,6 +212,83 @@ def calculate_rmse(errors):
 
     return np.sqrt(np.mean(errors ** 2))
 
+
+# =====================================================
+# RECALIBRACIÓN GEOMÉTRICA
+# =====================================================
+
+def apply_geometric_correction(tif_path, result):
+
+    # Carpeta donde guardaremos las imágenes corregidas
+    output_dir = BASE_DIR / "imatges_recalibrades"
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    # Nombre del archivo corregido
+    output_path = output_dir / tif_path.name
+
+    # Recuperamos los desplazamientos calculados
+    dx = result["dx"]
+    dy = result["dy"]
+
+    with rasterio.open(tif_path) as src:
+
+        # Copiamos los metadatos originales
+        profile = src.profile.copy()
+
+        # Leemos los datos originales
+        data = src.read()
+
+        # Corregimos la georreferenciación mediante
+        # una traslación en sentido contrario al error
+        corrected_transform = (
+            rasterio.Affine.translation(-dx, -dy)
+            * src.transform
+        )
+
+        # Actualizamos la transformación espacial
+        profile.update(transform=corrected_transform)
+
+        # Guardamos el GeoTIFF corregido
+        with rasterio.open(output_path, "w", **profile) as dst:
+            dst.write(data)
+
+    print(f"Imagen recalibrada: {output_path.name}")
+    print(f"Corrección X: {-dx:.3f} m")
+    print(f"Corrección Y: {-dy:.3f} m")
+
+    return output_path
+
+
+def identify_date(filename):
+
+    # Buscar fecha YYYYMMDD en el identificador Sentinel
+    match = re.search(r"(20\d{6})", filename)
+
+    if match:
+        return match.group(1)
+
+    return "unknown"
+
+
+def save_results(results):
+
+    output_file = IMAGES_DIR / "geometry_results.csv"
+
+    if not results:
+        print("No hay resultados para guardar.")
+        return
+
+    with open(output_file, "w", newline="", encoding="utf-8") as f:
+
+        writer = csv.DictWriter(
+            f,
+            fieldnames=list(results[0].keys())
+        )
+
+        writer.writeheader()
+        writer.writerows(results)
+
+    print(f"\nResultados guardados en: {output_file}")
 
 # =====================================================
 # PROGRAMA PRINCIPAL
@@ -218,9 +316,12 @@ if __name__ == "__main__":
         print("No se han encontrado imágenes.")
         exit()
 
-    # Diccionarios para almacenar errores
+    # Almacenar todos los resultados
+    results = []
+
     errors_band = defaultdict(list)
     errors_satellite = defaultdict(list)
+    errors_date = defaultdict(list)
 
     errors_global = []
 
@@ -260,28 +361,41 @@ if __name__ == "__main__":
     # =================================================
 
     for i, (tif, band, satellite) in enumerate(valid_files, start=1):
-
         print("\n" + "=" * 55)
         print(f"IMAGEN {i}/{len(valid_files)}")
         print(f"Satélite: Sentinel-2{satellite}")
         print(f"Banda: {band}")
-        print("Selecciona el punto Ground Truth en la ventana.")
+        print("Selecciona el centro del target.")
         print("=" * 55)
 
-        error = calculate_error(tif)
 
-        if error is None:
+        result = calculate_error(tif)
+
+        if result is None:
             print("No se ha seleccionado ningún punto.")
             continue
 
-        # Guardar error por banda
+        # Aplicar recalibración geométrica
+        corrected_path = apply_geometric_correction(tif, result)
+
+
+        # Añadir metadatos
+        result["band"] = band
+        result["satellite"] = satellite
+        result["date"] = identify_date(tif.name)
+
+        results.append(result)
+
+        error = result["error_m"]
+
+        # Agrupar errores
         errors_band[band].append(error)
-
-        # Guardar error por satélite
         errors_satellite[satellite].append(error)
-
-        # Guardar error global
+        errors_date[result["date"]].append(error)
         errors_global.append(error)
+
+    # Guardar los resultados completos
+    save_results(results)
 
     # =================================================
     # RESULTADOS FINALES
