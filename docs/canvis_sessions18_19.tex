@@ -1,0 +1,247 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[catalan]{babel}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{booktabs,graphicx,xcolor,enumitem,float,array}
+\usepackage[most]{tcolorbox}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+\setlist{itemsep=2pt,topsep=4pt}
+\setlength{\parskip}{4pt}
+\setlength{\parindent}{0pt}
+\newcommand{\fitxer}[1]{\texttt{\small #1}}
+\newtcolorbox{nota}[1][]{colback=gray!6,colframe=gray!50,boxrule=0.5pt,arc=2pt,left=6pt,right=6pt,top=4pt,bottom=4pt,#1}
+\graphicspath{{../get_img/}{../adquisicions/}}
+
+\title{CDIO-I · Sessions 18 i 19\\[2pt]\large Què s'ha afegit a la branca \texttt{v0.7-calibration} i què fa cada cosa}
+\author{Grup CDIO-I}
+\date{2 de desembre de 2026}
+
+\begin{document}
+\maketitle
+
+\section*{Resum ràpid}
+\begin{itemize}
+  \item \textbf{Sessió 18, part 1 (geometria):} \fitxer{get\_img/geometria.py} troba automàticament el centre del target de Shadnagar amb precisió subpíxel. Calcula tots els RMSE que demana l'enunciat i fa una recalibració validada amb \emph{leave-one-out}. \textbf{RMSE\_global = 2,76~m, i 1,52~m després de recalibrar.}
+  \item \textbf{Sessió 18, part 2 (L1C vs L2A):} \fitxer{get\_img/l1c.py} baixa els L1C equivalents i compara mides, valors, píxels blancs i negres, RMSE geomètric i subproductes. També fa una calibració radiomètrica pròpia (recta empírica).
+  \item \textbf{Sessió 19:}
+    \begin{itemize}
+      \item \fitxer{adquisicions/previsio.py} preveu la propera adquisició sobre l'EETAC creuant l'històric, els plans de l'ESA i els TLE, i hi afegeix els núvols i la latència.
+      \item \fitxer{adquisicions/descarrega.py} resol l'exercici de la descàrrega a Troll i Svalbard.
+    \end{itemize}
+  \item \textbf{Canvi a codi existent:} una sola correcció a \fitxer{get\_img/utils.py}, a l'arrodoniment del clic (secció~\ref{sec:utils}).
+  \item \textbf{Pendent:} la línia de costa amb les imatges distorsionades. Falta l'enllaç a les imatges del professor.
+\end{itemize}
+
+\begin{nota}
+Els fitxers \fitxer{.tif} i \fitxer{.csv} estan al \fitxer{.gitignore}, de manera que les imatges i els CSV no són al repositori i s'han de regenerar executant els scripts (ordre a la secció~\ref{sec:executar}). Els resultats numèrics estan copiats a \fitxer{get\_img/SESSIO18.md} i \fitxer{adquisicions/README.md}, i les figures (\fitxer{.png}) sí que hi són.
+\end{nota}
+
+\section{Fitxers nous i modificats}
+\begin{center}
+\small
+\begin{tabular}{>{\raggedright}p{5.2cm}p{9.8cm}}
+\toprule
+\textbf{Fitxer} & \textbf{Què és} \\
+\midrule
+\fitxer{get\_img/geometria.py} & \emph{Nou.} Error geomètric automàtic, RMSE i recalibració. \\
+\fitxer{get\_img/l1c.py} & \emph{Nou.} L1C vs L2A i calibració radiomètrica. \\
+\fitxer{get\_img/SESSIO18.md} & \emph{Nou.} Respostes de la sessió 18 amb taules i figures. \\
+\fitxer{get\_img/resultats\_geometria/} & \emph{Nou.} Figures \fitxer{targets.png}, \fitxer{desplacaments.png}, \fitxer{error\_temporal.png}. \\
+\fitxer{get\_img/resultats\_l1c/} & \emph{Nou.} Figures \fitxer{recta\_empirica.png}, \fitxer{l1c\_vs\_l2a.png}. \\
+\fitxer{get\_img/utils.py} & \emph{Modificat.} Una línia: arrodoniment del píxel clicat. \\
+\fitxer{adquisicions/previsio.py} & \emph{Nou.} Previsió de la propera adquisició i latència. \\
+\fitxer{adquisicions/descarrega.py} & \emph{Nou.} Temps de descàrrega Troll + Svalbard + ESA. \\
+\fitxer{adquisicions/config.json} & \emph{Nou.} Punt (EETAC), inici de l'històric, horitzó, llindar de núvols. \\
+\fitxer{adquisicions/plans/*.kml} & \emph{Nou.} Plans d'adquisició de l'ESA baixats el 2-12-2026. \\
+\fitxer{adquisicions/tle.txt} & \emph{Nou.} TLE de S2A, S2B i S2C (CelesTrak, 2-12-2026). \\
+\fitxer{adquisicions/README.md} & \emph{Nou.} Respostes de la sessió 19. \\
+\fitxer{.gitignore} & \emph{Modificat.} Afegeix \fitxer{*.bsp} (efemèrides de skyfield, 17~MB). \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{Com s'executa}\label{sec:executar}
+Des de l'entorn \fitxer{\_env} del repositori:
+\begin{verbatim}
+cd get_img
+python get_img.py           # (ja existia) tria 10 dates i baixa red/green/blue/nir
+python geometria.py         # sessió 18 part 1   (--test: prova del detector,
+                            #                     --manual: clic com show_geotiff)
+python l1c.py               # sessió 18 part 2   (~4 min, baixa els L1C)
+cd ../adquisicions
+python previsio.py          # sessió 19, previsió (~1 min)
+python descarrega.py        # sessió 19, exercici Troll/Svalbard
+\end{verbatim}
+Dependències noves: cap. \fitxer{scipy}, \fitxer{skyfield}, \fitxer{pandas} i \fitxer{requests} ja hi eren.
+
+\section{Sessió 18, part 1: error geomètric (\fitxer{geometria.py})}
+
+\subsection*{Per què un detector automàtic i no només el clic}
+El target és un tauler d'escacs de quatre caselles d'uns 60~m (6 píxels), i el centre és el creuament de les caselles. Amb un clic (\fitxer{show\_geotiff()}) només obtenim el píxel sencer: l'error d'arrodoniment pot ser de fins a 7~m, amb un RMSE teòric de 4,1~m. Això és més gran que l'error que volem mesurar (\(\sim\)3~m).
+
+\subsection*{Què fa}
+\begin{enumerate}
+  \item Per a cada \fitxer{imatges/*.tif}, ajusta per mínims quadrats (\fitxer{scipy.optimize.least\_squares}) un model del creuament desenfocat:
+  \[ I(x,y) = a + b\,\tanh(u/w)\,\tanh(v/w), \]
+  on \((u,v)\) són les coordenades respecte al centre \((x_0,y_0)\) girades un angle \(\theta\). El resultat \((x_0,y_0)\) té precisió subpíxel.
+  \item Passa el centre a lat/lon i calcula el desplaçament \textbf{est/nord en metres} respecte al ground truth. No es fa en la quadrícula UTM perquè el target és a la frontera de les zones 43 i 44, i les dues quadrícules estan girades entre elles.
+  \item Calcula RMSE\_red, \_green, \_blue, \_nir, \_2A, \_2B, \_2C i \_global.
+  \item \textbf{Recalibració:} resta el biaix mitjà. El biaix que es resta a una data es calcula amb les \emph{altres} 9 dates (\emph{leave-one-out}); si no, l'error baixaria a 0 de manera artificial. Desa els GeoTIFF corregits a \fitxer{imatges\_recalibrades/}: només canvia la transformació afí.
+\end{enumerate}
+\textbf{Validació} (\fitxer{--test}): amb 200 taulers sintètics de centre conegut, integrats a píxels de 10~m i amb un 3\,\% de soroll, el RMSE del detector és d'1,08~m.
+
+\subsection*{Resultats}
+\begin{center}
+\begin{tabular}{lrr}
+\toprule
+ & RMSE & Recalibrat (LOO) \\
+\midrule
+RMSE\_red & 2,65 m & 1,43 m \\
+RMSE\_green & 2,83 m & 1,48 m \\
+RMSE\_blue & 2,75 m & 1,59 m \\
+RMSE\_nir & 2,82 m & 1,55 m \\
+RMSE\_2A (1 data) & 1,90 m & 0,88 m \\
+RMSE\_2B (5 dates) & 3,33 m & 1,48 m \\
+RMSE\_2C (4 dates) & 2,09 m & 1,68 m \\
+\textbf{RMSE\_global} & \textbf{2,76 m} & \textbf{1,52 m} \\
+\bottomrule
+\end{tabular}
+\end{center}
+\begin{itemize}
+  \item \textbf{Per banda: cap diferència} (ANOVA, \(p=0{,}98\)). Dins d'una mateixa data, les quatre bandes es dispersen només 0,2~m.
+  \item \textbf{Per satèl·lit:} 2B surt pitjor que 2C, però no és significatiu (Welch, \(p=0{,}08\)). 2A només té una data.
+  \item \textbf{Temporal: és el que més pesa.} L'error va de 0,8~m (2026-04-07) a 4,5~m (2025-01-07).
+  \item \textbf{Biaix sistemàtic:} \(\sim\)1,65~m cap a l'est i 1,74~m cap al sud en 9 de les 10 dates. Pot venir del producte o del ground truth.
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{resultats_geometria/targets.png}
+\caption{Les 10 dates (banda red). Creu vermella: ground truth. Creu cian: centre detectat.}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.55\textwidth]{resultats_geometria/desplacaments.png}
+\caption{Desplaçaments est/nord de les 40 mesures. El quadrat discontinu és un píxel de 10~m.}
+\end{figure}
+
+\section{Sessió 18, part 2: L1C vs L2A (\fitxer{l1c.py})}
+
+\subsection*{D'on surten els L1C}
+\begin{itemize}
+  \item Els L1C d'Element84 són en un bucket d'AWS \emph{requester pays}: cal pagar per baixar-los.
+  \item A Copernicus Data Space cal un compte.
+\end{itemize}
+Per això es fa servir el \textbf{bucket públic de Google Cloud} (\fitxer{gcp-public-data-sentinel-2}). \fitxer{rasterio} llegeix només els blocs del JPEG2000 que toquen el polígon: \(\sim\)1,6~MB per banda en lloc de \(\sim\)110~MB. El script també llegeix l'offset radiomètric del fitxer de metadades \fitxer{MTD\_MSIL1C.xml}.
+
+\subsection*{Resultats}
+\begin{itemize}
+  \item \textbf{Formats:}
+    \begin{itemize}
+      \item L1C: JPEG2000 de l'ESA, 97--132~MB per banda (tile sencer).
+      \item L2A d'Element84: Cloud Optimized GeoTIFF, 209--243~MB per banda.
+      \item El retall, igual en tots dos: 0,9~kB.
+    \end{itemize}
+  \item \textbf{Offset:}
+    \begin{itemize}
+      \item L1C: \(\rho_{TOA}=(DN-1000)/10000\).
+      \item L2A d'Element84: \(\rho_{BOA}=DN/10000\). Element84 ja ha tret l'offset, tot i que el STAC encara diu \texttt{offset -0.1}. Si s'aplicava, el panell negre en blau sortia amb reflectància negativa.
+    \end{itemize}
+  \item \textbf{Blanc i negre:}
+    \begin{itemize}
+      \item Els píxels negres baixen a L2A, sobretot en blau (0,136 \(\to\) 0,080): la correcció treu la llum que l'atmosfera dispersa.
+      \item Els blancs pugen (red: 0,349 \(\to\) 0,448).
+    \end{itemize}
+  \item \textbf{RMSE geomètric:} L1C 2,70~m i L2A 2,76~m. El centre es mou de mitjana 0,09~m entre els dos nivells: la L2A té la mateixa geometria que la L1C.
+  \item \textbf{Subproductes:}
+    \begin{itemize}
+      \item Només a L2A: SCL, AOT, WVP i màscares de núvols i de neu.
+      \item Només a L1C: B10 (cirrus).
+    \end{itemize}
+  \item \textbf{Calibració radiomètrica pròpia} (recta empírica \(\rho_{BOA}=g\,\rho_{TOA}+o\), ajustada amb 9 dates i provada amb la desena): l'error respecte a L2A baixa de \(\sim\)0,07 a \(\sim\)0,02 de reflectància.
+    \begin{itemize}
+      \item Com que les mesures de camp de Shadnagar no són públiques, la L2A fa de ``mesura de terra''.
+      \item No hem executat sen2cor: necessita el producte sencer, uns 800~MB per data.
+    \end{itemize}
+\end{itemize}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{resultats_l1c/recta_empirica.png}
+\caption{Recta empírica L1C \(\to\) L2A amb els píxels del target de les 10 dates.}
+\end{figure}
+
+\section{Sessió 19: previsió (\fitxer{previsio.py}) i descàrrega (\fitxer{descarrega.py})}
+
+\subsection*{Previsió de la propera adquisició}
+Tres fonts independents que després es creuen:
+\begin{enumerate}
+  \item \textbf{Històric} (STAC Element84, des del 2023, 358 passos):
+    \begin{itemize}
+      \item L'EETAC el cobreix l'òrbita relativa 8, a les 10:49 UTC, cada 10 dies per satèl·lit.
+      \item Amb tres satèl·lits, la revisita mediana és de 3 dies.
+    \end{itemize}
+  \item \textbf{Plans de l'ESA} (KML): es guarden els segments que contenen l'EETAC.
+  \item \textbf{TLE + SGP4} (skyfield): només compten els passos en què l'EETAC cau dins de la franja de 290~km (angle fora del nadir \(\le\)10,4°), de dia i descendents.
+\end{enumerate}
+\begin{nota}
+El \fitxer{pass\_forecaster.py} del professor compta qualsevol pas per sobre de l'horitzó (0°). Amb aquest criteri surten 288 passos en 16 dies, però només 5 poden fotografiar l'EETAC.
+\end{nota}
+Les tres fonts coincideixen al minut. Per a l'èxit de l'adquisició es fan servir dues estimacions de núvols: la previsió d'Open-Meteo i la probabilitat climatològica (a l'hivern, només un 20\,\% dels passos tenen menys d'un 20\,\% de núvols).
+
+\begin{center}
+\small
+\begin{tabular}{llcccr}
+\toprule
+Sat. & Instant (UTC) & TLE & Pla ESA & Històric & Núvols prev. \\
+\midrule
+S2A & 2026-12-04 10:49 & sí & sí & sí & 86\,\% \\
+S2B & 2026-12-07 10:49 & sí & sí & sí & 85\,\% \\
+S2C & 2026-12-12 10:49 & sí & sí & sí & 26\,\% \\
+S2A & 2026-12-14 10:49 & sí & encara no & sí & 0\,\% \\
+S2B & 2026-12-17 10:49 & sí & encara no & sí & 0\,\% \\
+\bottomrule
+\end{tabular}
+\end{center}
+\textbf{Latència} (de la captura a la publicació de la L2A a Element84, últims 6 mesos):
+\begin{itemize}
+  \item mediana 6,6~h i percentil 90 9,9~h;
+  \item una imatge captada a les 10:49 sol estar disponible cap a les 17:30 UTC.
+\end{itemize}
+
+\subsection*{Exercici de descàrrega (Troll + Svalbard)}
+S2B, 27-11-2026, TLE del professor.
+\begin{itemize}
+  \item \textbf{Volum:} \(0{,}05 \times 6500 \times 300 = 97\,500\) MB \(= 780\,000\) Mbit.
+  \item \textbf{Temps de descàrrega:} a 560~Mbps, 1393~s = 23,2~min.
+\end{itemize}
+\begin{center}
+\begin{tabular}{lcc}
+\toprule
+ & Màscara 0° & Màscara 5° \\
+\midrule
+Pas per Troll & 11:14:31--11:28:23 & 11:16:01--11:26:51 \\
+Baixat a Troll & 60\,\% & 47\,\% \\
+Pas per Svalbard & 12:11:42--12:26:50 & 12:12:58--12:25:34 \\
+\textbf{Tot a terra} & \textbf{12:21:03} & \textbf{12:25:21} \\
+A l'ESA (store-and-forward) & 12:21:34 & 12:26:02 \\
+\bottomrule
+\end{tabular}
+\end{center}
+El pas per Troll coincideix al segon amb el de la diapositiva. Amb l'enllaç de 10~Gbps, si l'estació reenvia mentre rep, les dades arriben a l'ESA pràcticament alhora. La diferència fins a les 6,6~h de latència real és el processament de L0 a L1C i L2A, més la publicació.
+
+\section{Canvi a \fitxer{utils.py} i coses a tenir en compte}\label{sec:utils}
+\begin{itemize}
+  \item \textbf{Arrodoniment del clic (corregit).} Ara es fa\\ \texttt{int(event.xdata + 0.5)}\\ en lloc de \texttt{int(event.xdata)}. A \fitxer{imshow}, el píxel \(j\) ocupa de \(j-0{,}5\) a \(j+0{,}5\). Abans, si es clicava a la meitat esquerra o superior d'un píxel, s'agafava el píxel anterior: 10~m d'error per l'arrodoniment.
+  \item \textbf{Recalibració de \fitxer{utils.py}.} Cada imatge es corregeix amb el seu propi error, i per tant després l'error és 0 per construcció. Per avaluar la recalibració, millor la de \fitxer{geometria.py}, que és \emph{leave-one-out}. No s'ha tocat; és una decisió del grup.
+  \item \textbf{\fitxer{get\_img/error.py} no funciona.} És una còpia del \fitxer{error\_estimator.py} del professor i importa \fitxer{shoreline\_utils}, que no és al repositori. No s'ha tocat.
+\end{itemize}
+
+\section{Pendent}
+\begin{itemize}
+  \item Estimar la línia de costa a les imatges green i nir amb distorsions sintètiques, i comparar-ne el RMSE amb el de les imatges sense distorsió. Cal l'enllaç a les imatges del professor.
+  \item Sessió 20 (campanya de camp): RINEX de 5 minuts i fotos dels píxels blanc i negre, a la carpeta del grup del Drive.
+\end{itemize}
+
+\end{document}

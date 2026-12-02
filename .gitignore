@@ -17,3 +17,6 @@ Imatges/
 
 # Sistema
 .DS_Store
+
+# Efemèrides de skyfield (17 MB)
+*.bsp

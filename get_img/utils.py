@@ -126,8 +126,8 @@ def calculate_error(tif_path):
             if event.xdata is None or event.ydata is None:
                 return
 
-            x_pix = int(event.xdata)
-            y_pix = int(event.ydata)
+            x_pix = int(event.xdata + 0.5)  # imshow: el píxel j va de j-0.5 a j+0.5
+            y_pix = int(event.ydata + 0.5)
 
             if not (0 <= x_pix < img.shape[1] and
                     0 <= y_pix < img.shape[0]):
