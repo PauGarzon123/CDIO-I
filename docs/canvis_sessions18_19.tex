@@ -18,7 +18,7 @@
 
 \title{CDIO-I · Sessions 18 i 19\\[2pt]\large Què s'ha afegit a la branca \texttt{v0.7-calibration} i què fa cada cosa}
 \author{Grup CDIO-I}
-\date{2 de desembre de 2026}
+\date{3 de desembre de 2026}
 
 \begin{document}
 \maketitle
@@ -34,7 +34,7 @@
     \end{itemize}
   \item \textbf{Com funciona el codi:} explicació funció a funció a la secció~\ref{sec:codi}.
   \item \textbf{Canvi a codi existent:} una sola correcció a \fitxer{get\_img/utils.py}, a l'arrodoniment del clic (secció~\ref{sec:utils}).
-  \item \textbf{Pendent:} la línia de costa amb les imatges distorsionades. Falta l'enllaç a les imatges del professor.
+  \item \textbf{Sessió 18, part 3 (costa distorsionada):} \fitxer{get\_img/costa\_distorsio.py} troba com ha mogut el professor les imatges (green +30~m E, +20~m N; nir $-$50~m E, $-$40~m N; offsets de +1100 i +900~DN) i calcula el RMSE de la línia de costa. \textbf{9,58~m l'original, 36,98~m la distorsionada.} Explicat pas a pas a la secció~\ref{sec:costa}.
 \end{itemize}
 
 \begin{nota}
@@ -53,6 +53,8 @@ Els fitxers \fitxer{.tif} i \fitxer{.csv} estan al \fitxer{.gitignore}, de maner
 \fitxer{get\_img/SESSIO18.md} & \emph{Nou.} Respostes de la sessió 18 amb taules i figures. \\
 \fitxer{get\_img/resultats\_geometria/} & \emph{Nou.} Figures \fitxer{targets.png}, \fitxer{desplacaments.png}, \fitxer{error\_temporal.png}. \\
 \fitxer{get\_img/resultats\_l1c/} & \emph{Nou.} Figures \fitxer{recta\_empirica.png}, \fitxer{l1c\_vs\_l2a.png}. \\
+\fitxer{get\_img/costa\_distorsio.py} & \emph{Nou.} Distorsió de les imatges del professor i RMSE de la línia de costa. \\
+\fitxer{get\_img/resultats\_costa/} & \emph{Nou.} Figura \fitxer{costa\_distorsio.png}. \\
 \fitxer{get\_img/utils.py} & \emph{Modificat.} Una línia: arrodoniment del píxel clicat. \\
 \fitxer{adquisicions/previsio.py} & \emph{Nou.} Previsió de la propera adquisició i latència. \\
 \fitxer{adquisicions/descarrega.py} & \emph{Nou.} Temps de descàrrega Troll + Svalbard + ESA. \\
@@ -73,11 +75,12 @@ python get_img.py           # (ja existia) tria 10 dates i baixa red/green/blue/
 python geometria.py         # sessió 18 part 1   (--test: prova del detector,
                             #                     --manual: clic com show_geotiff)
 python l1c.py               # sessió 18 part 2   (~4 min, baixa els L1C)
+python costa_distorsio.py --dir ~/Descargas   # part 3
 cd ../adquisicions
 python previsio.py          # sessió 19, previsió (~1 min)
 python descarrega.py        # sessió 19, exercici Troll/Svalbard
 \end{verbatim}
-Dependències noves: cap. \fitxer{scipy}, \fitxer{skyfield}, \fitxer{pandas} i \fitxer{requests} ja hi eren.
+Dependències noves: cap. \fitxer{scikit-image} i \fitxer{shapely} (part 3), \fitxer{scipy}, \fitxer{skyfield}, \fitxer{pandas} i \fitxer{requests} ja hi eren.
 
 \section{Sessió 18, part 1: error geomètric (\fitxer{geometria.py})}
 
@@ -175,6 +178,8 @@ Per això es fa servir el \textbf{bucket públic de Google Cloud} (\fitxer{gcp-p
 \caption{Recta empírica L1C \(\to\) L2A amb els píxels del target de les 10 dates.}
 \end{figure}
 
+\input{costa}
+
 \section{Sessió 19: previsió (\fitxer{previsio.py}) i descàrrega (\fitxer{descarrega.py})}
 
 \subsection*{Previsió de la propera adquisició}
@@ -245,7 +250,6 @@ El pas per Troll coincideix al segon amb el de la diapositiva. Amb l'enllaç de 
 
 \section{Pendent}
 \begin{itemize}
-  \item Estimar la línia de costa a les imatges green i nir amb distorsions sintètiques, i comparar-ne el RMSE amb el de les imatges sense distorsió. Cal l'enllaç a les imatges del professor.
   \item Sessió 20 (campanya de camp): RINEX de 5 minuts i fotos dels píxels blanc i negre, a la carpeta del grup del Drive.
 \end{itemize}
 

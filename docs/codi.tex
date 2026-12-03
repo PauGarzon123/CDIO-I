@@ -132,6 +132,27 @@ rho_boa = dn / 10000                 # L2A d'Element84: l'offset ja esta tret
   \item \textbf{Recta empírica:} per a cada banda, junta les parelles $(\rho_{TOA},\rho_{BOA})$ dels píxels del target i ajusta una recta amb \texttt{np.polyfit(x, y, 1)}. Per validar-la, repeteix l'ajust 10 vegades, cada vegada deixant fora una data, i calcula l'error sobre la data que ha quedat fora.
 \end{enumerate}
 
+\subsection{\fitxer{costa\_distorsio.py}}
+
+\paragraph{\texttt{mesura\_distorsio(dist, orig)}.} Rep els dos fitxers oberts amb \texttt{rasterio}: el distorsionat i l'original d'Element84, llegit directament per HTTP (és un COG). Retorna:
+\begin{itemize}
+  \item el desplaçament de la georeferència, com a diferència dels orígens de les transformacions (\texttt{transform.c} i \texttt{transform.f});
+  \item el desplaçament dels píxels a 5 finestres (correlació de fase);
+  \item la recta radiomètrica a cada finestra (\texttt{np.polyfit}). Només amb píxels \(DN>1\), per no barrejar-hi els pocs casos estranys de \(DN=1\).
+\end{itemize}
+
+\paragraph{\texttt{ground\_truth()}.} Llegeix el CSV de l'ICGC (\(x\), \(y\) en UTM 31N, separat per tabuladors) i treu els punts repetits consecutius, que fan fallar \texttt{splprep}.
+
+\paragraph{\texttt{llegeix(src, bounds, transform\_geo=None)}.} Llegeix la finestra UTM \texttt{bounds}. Per defecte fa servir la georeferència del fitxer. Si se li passa una altra transformació (la de l'original), llegeix els píxels com si el fitxer tingués aquella georeferència: és així com es corregeix la geometria.
+
+\paragraph{\texttt{contorn\_costa(green, nir, t, gt\_line)}.} Calcula el NDWI, en treu els contorns de nivell 0 amb \texttt{find\_contours}, els passa a UTM i es queda amb els que són a menys de 150~m del ground truth. Retorna un \texttt{MultiLineString} de \fitxer{shapely}.
+
+\paragraph{\texttt{transectes(gt)}.} Suavitza el ground truth amb \texttt{splprep}/\texttt{splev}, en treu un punt cada 10~m i la tangent (derivada del \emph{spline}). La normal és la tangent girada 90°: \((-t_y,\,t_x)\), normalitzada.
+
+\paragraph{\texttt{distancies(punts, normals, costa)}.} Per a cada punt traça el transecte de 200~m i en calcula la intersecció amb la línia estimada. Si n'hi ha més d'una, agafa la més propera. La distància amb signe és el producte escalar entre el vector (punt \(\to\) intersecció) i la normal. Si no hi ha intersecció, \texttt{NaN}.
+
+\paragraph{\texttt{main(dir\_dist)}.} Mesura la distorsió de cada banda i prepara els cinc casos (original, distorsionada, només radiometria, només geometria, corregida). A cada cas extreu la costa, calcula el RMSE, el biaix i la desviació, i desa la figura i el CSV a \fitxer{resultats\_costa/}.
+
 \subsection{\fitxer{adquisicions/previsio.py}}
 
 \paragraph{\texttt{config.json}.} \texttt{POINT} és l'EETAC en [lon, lat]. \texttt{NOW} permet fixar l'``ara'' (per repetir un càlcul); si és \texttt{null}, es fa servir l'hora actual.

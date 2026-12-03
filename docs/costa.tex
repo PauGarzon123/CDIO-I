@@ -1,0 +1,141 @@
+\section{Sessió 18, part 3: línia de costa amb les imatges distorsionades (\fitxer{costa\_distorsio.py})}\label{sec:costa}
+
+\textbf{Enunciat:} estimar la línia de costa a les imatges green i nir que ha preparat el professor, amb distorsions sintètiques geomètriques i radiomètriques. Calcular el RMSE contra el ground truth i comparar-lo amb el de les imatges sense distorsió. A més, cal determinar com ha mogut el professor les imatges, en metres.
+
+\begin{nota}
+\textbf{On són les imatges.} A la diapositiva de la sessió 18 hi ha un enllaç amagat a una carpeta de Google Drive. Només s'obre amb el compte de la UPC. Conté dos fitxers:\\
+\fitxer{S2A\_MSIL2A\_20210611T104021\_N0500\_R008\_T31TDF\_20230315T174209\_green\_distorted.tif}\\
+\fitxer{S2A\_MSIL2A\_20210611T104021\_N0500\_R008\_T31TDF\_20230315T174209\_nir\_distorted.tif}\\
+No són al repositori (\fitxer{*.tif} és al \fitxer{.gitignore}). Per executar el script cal baixar-los i indicar la carpeta: \texttt{python costa\_distorsio.py --dir \textasciitilde/Descargas}.
+\end{nota}
+
+\subsection*{Pas 1. Mirar què són els fitxers}
+Primer de tot, obrir-los amb \fitxer{rasterio} i mirar-ne les metadades:
+\begin{lstlisting}
+with rasterio.open(fitxer) as s:
+    print(s.crs, s.transform, s.shape, s.dtypes)
+\end{lstlisting}
+\begin{itemize}
+  \item Totes dues són el \textbf{tile 31TDF sencer} (10980~\(\times\)~10980 píxels de 10~m, EPSG:32631), en \texttt{float32}.
+  \item El nom és el d'un producte real: S2A del 11-06-2021, baseline N0500.
+  \item \textbf{Primera pista:} l'origen de la transformació afí (la cantonada superior esquerra) no és el mateix a les dues bandes, i cap dels dos és el normal del tile 31TDF, que és (399960, 4600020):
+    \begin{itemize}
+      \item green: (399990, 4600040);
+      \item nir: (399910, 4599980).
+    \end{itemize}
+\end{itemize}
+
+\subsection*{Pas 2. Trobar la imatge original}
+Com que el nom és el d'un producte real, es pot buscar al STAC d'Element84 amb la data i el tile:
+\begin{lstlisting}
+c.search(collections=["sentinel-2-l2a"], datetime="2021-06-11",
+         query={"grid:code": {"eq": "MGRS-31TDF"}})
+\end{lstlisting}
+Surten dos ítems. El bo és\\ \texttt{S2A\_31TDF\_20210611\_1\_L2A},\\ perquè té exactament el mateix \texttt{s2:product\_uri} (N0500, reprocessat el 2023). L'altre (\texttt{\_0\_}) és el processament original de 2021 (N0300). L'original, doncs, el tenim: es poden comparar píxel a píxel.
+
+\subsection*{Pas 3. Mesurar la distorsió geomètrica}
+Hi ha dues maneres de ``moure'' una imatge, i cal distingir-les:
+\begin{enumerate}[label=(\alph*)]
+  \item \textbf{Moure els píxels} dins la matriu, amb la georeferència igual.
+  \item \textbf{Moure la georeferència}, és a dir, canviar l'origen de la transformació afí amb els píxels intactes.
+\end{enumerate}
+Per a (b) n'hi ha prou de restar els orígens de les transformacions:
+\begin{lstlisting}
+de = dist.transform.c - orig.transform.c     # desplacament est (m)
+dn = dist.transform.f - orig.transform.f     # desplacament nord (m)
+\end{lstlisting}
+Per a (a) es fa servir la \textbf{correlació de fase} (\texttt{skimage.registration.phase\_cross\_correlation}) entre la matriu original i la distorsionada, a 5 finestres de 1024~\(\times\)~1024 píxels repartides pel tile. Aquest mètode troba el desplaçament que fa coincidir millor dues imatges, amb precisió subpíxel (\texttt{upsample\_factor=20}, és a dir, 1/20 de píxel).
+
+\textbf{Resultat:} la correlació de fase dona \textbf{0,00 píxels} a les 5 finestres. Els píxels no s'han mogut; el que el professor ha canviat és la georeferència:
+
+\begin{center}
+\begin{tabular}{lrrr}
+\toprule
+Banda & Est & Nord & Mòdul \\
+\midrule
+green & \textbf{+30 m} & \textbf{+20 m} & 36,1 m \\
+nir   & \textbf{\(-\)50 m} & \textbf{\(-\)40 m} & 64,0 m \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Les dues bandes s'han mogut en \textbf{sentits oposats}, i per tant queden desalineades entre elles 80~m est i 60~m nord, és a dir, 8~\(\times\)~6 píxels. Totes dues translacions són múltiples de 10~m: són píxels sencers, i no hi ha remostreig.
+
+\subsection*{Pas 4. Mesurar la distorsió radiomètrica}
+A cada finestra s'ajusta una recta entre els DN originals i els distorsionats:
+\begin{lstlisting}
+g, o = np.polyfit(dn_original, dn_distorsionat, 1)   # DN_dist = g * DN_orig + o
+\end{lstlisting}
+\begin{center}
+\begin{tabular}{lrrl}
+\toprule
+Banda & Guany \(g\) & Offset \(o\) & En reflectància \\
+\midrule
+green & 1,0000 & +1100 DN & +0,110 \\
+nir   & 1,0000 & +900 DN  & +0,090 \\
+\bottomrule
+\end{tabular}
+\end{center}
+Per comprovar-ho del tot, s'ha comparat el tile sencer (120 milions de píxels): el 99,999~\% compleixen \emph{exactament} \(DN_{dist}=DN_{orig}+1100\) (green) o \(+900\) (nir). Les úniques excepcions són uns pocs píxels amb \(DN_{orig}=1\): 2 en green i 1552 en nir. És un offset constant pur, sense canvi de guany.
+
+\subsection*{Pas 5. Extreure la línia de costa}
+\begin{enumerate}
+  \item \textbf{Zona:} rectangle que envolta el ground truth amb 400~m de marge. Cada banda es llegeix amb la georeferència que diu el seu fitxer (\texttt{rasterio.windows.from\_bounds}), com faria qualsevol programa SIG. Així és com la distorsió ``fa mal'': a la mateixa coordenada UTM, green i nir donen píxels de llocs diferents.
+  \item \textbf{NDWI} \(=(G-N)/(G+N)\) píxel a píxel.
+  \item \textbf{Contorn NDWI = 0} amb \texttt{skimage.measure.find\_contours}. Interpola entre píxels, i per tant la línia és subpíxel. Les coordenades (fila, columna) es passen a UTM amb la transformació afí (+0,5 perquè \texttt{find\_contours} posa el centre del píxel als enters):
+\begin{lstlisting}
+x = t.c + (col + 0.5) * t.a
+y = t.f + (fila + 0.5) * t.e
+\end{lstlisting}
+  \item Es descarten els contorns curts (menys de 20 punts) i els que queden a més de 150~m del ground truth (basses i rius de l'interior).
+\end{enumerate}
+
+\subsection*{Pas 6. Calcular el RMSE contra el ground truth}
+\begin{itemize}
+  \item \textbf{Ground truth:} línia de costa digitalitzada sobre l'ortofoto de l'ICGC del \textbf{09-06-2021}, dos dies abans de la imatge. És a \fitxer{superresolution/input-groundtruth/} i cobreix 19~km de costa, del Llobregat a Castelldefels.
+  \item \textbf{Transectes:} igual que \fitxer{error\_estimator.py} del professor, el ground truth se suavitza amb un \emph{spline} (\texttt{splprep}) i cada 10~m es traça un transecte perpendicular de 200~m (1900 transectes en total). A cada transecte es mira on talla la línia estimada i es mesura la distància amb signe; positiu vol dir cap al mar.
+  \item \(\mathrm{RMSE}=\sqrt{\frac{1}{n}\sum d_i^2}\) sobre els transectes que tallen la línia.
+\end{itemize}
+
+\subsection*{Pas 7. Separar els dos efectes}
+Per saber quina de les dues distorsions pesa més, es calculen cinc casos:
+\begin{itemize}
+  \item \textbf{original:} les bandes d'Element84, sense tocar;
+  \item \textbf{distorsionada:} els fitxers del professor tal com són;
+  \item \textbf{només radiometria corregida:} es resta l'offset i es deixa la georeferència moguda;
+  \item \textbf{només geometria corregida:} es llegeix amb la georeferència original i es deixa l'offset;
+  \item \textbf{corregida:} totes dues correccions.
+\end{itemize}
+Corregir la geometria vol dir llegir el fitxer distorsionat amb la transformació de l'original (vegeu \texttt{llegeix()} a la secció~\ref{sec:codi}). Corregir la radiometria vol dir \((DN-o)/g\).
+
+\subsection*{Resultats}
+\begin{center}
+\begin{tabular}{lrrrr}
+\toprule
+Cas & RMSE & Biaix & Desviació & Transectes vàlids \\
+\midrule
+Original                       & 9,58 m  & +7,88 m  & 5,44 m  & 1899/1900 \\
+\textbf{Distorsionada}         & \textbf{36,98 m} & +31,26 m & 19,76 m & 1892/1900 \\
+Només radiometria corregida    & 49,13 m & +42,11 m & 25,30 m & 1768/1900 \\
+Només geometria corregida      & 5,26 m  & +0,25 m  & 5,25 m  & 1899/1900 \\
+Corregida                      & 9,58 m  & +7,88 m  & 5,44 m  & 1899/1900 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{resultats_costa/costa_distorsio.png}
+\caption{Esquerra: línies de costa NDWI = 0 dels cinc casos sobre el ground truth. Dreta: distància amb signe a cada transecte. La línia original i la corregida coincideixen exactament.}
+\end{figure}
+
+\begin{itemize}
+  \item \textbf{La distorsió multiplica l'error per \(\sim\)4} (de 9,6 a 37,0~m). Gairebé tot és un biaix: la línia surt desplaçada uns 30~m mar endins.
+  \item \textbf{L'efecte dominant és el geomètric.} Amb les bandes desalineades 8~\(\times\)~6 píxels, el NDWI combina el green d'un punt amb el nir d'un altre, i la frontera aigua/terra es desplaça i es fa sorollosa.
+  \item \textbf{L'offset radiomètric, sol, mou el llindar del NDWI.} Sumar més a green (+1100) que a nir (+900) apuja el NDWI de tots els píxels, i la línia NDWI = 0 es desplaça. Aplicat a les bandes ben alineades, aquí compensa per casualitat el biaix de +7,9~m que ja té el llindar 0 a la imatge original, i surt un RMSE de 5,3~m. \textbf{No és una millora real:} el que mostra és que el llindar 0 no és l'òptim per a aquesta costa.
+  \item \textbf{Corregint totes dues distorsions es recupera exactament el resultat original} (9,58~m). La distorsió és una translació de píxels sencers més un offset constant, totes dues invertibles sense pèrdua.
+\end{itemize}
+
+\begin{nota}
+\textbf{Limitació.} Les distorsions s'han pogut mesurar exactament perquè l'original és públic. Sense l'original, el desplaçament de cada banda es podria estimar contra el ground truth: és el biaix de la línia de costa en direcció perpendicular, però així només es veu la component perpendicular a la costa. L'offset radiomètric es podria estimar amb píxels de referència coneguts, com ara aigua profunda.
+\end{nota}

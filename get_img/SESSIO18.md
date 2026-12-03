@@ -177,6 +177,39 @@ ajustada amb els píxels del target (panells blanc i negre i les vores). Les mes
 
 **sen2cor:** no l'hem executat. Necessita el producte SAFE sencer (~800 MB per data) i la instal·lació de sen2cor.
 
-### Pendent
+## Part 3: línia de costa amb les imatges distorsionades
 
-- **Estimar la línia de costa a les imatges green i nir amb distorsions sintètiques:** cal l'enllaç a les imatges que ha proporcionat el professor.
+```bash
+python costa_distorsio.py --dir ~/Descargas    # carpeta amb els *_distorted.tif del professor
+```
+
+Les dues imatges (`..._green_distorted.tif` i `..._nir_distorted.tif`) són el producte S2A del 11-06-2021, tile 31TDF, sencer (10980 × 10980 px, float32). El mateix producte (mateix nom SAFE, baseline N0500) és a Element84 (`S2A_31TDF_20210611_1_L2A`), i això permet comparar-les directament amb l'original.
+
+### Quina distorsió ha introduït el professor
+
+| Banda | Desplaçament est | Desplaçament nord | Mòdul | Radiometria |
+|---|---|---|---|---|
+| green | **+30 m** | **+20 m** | 36,1 m | DN + 1100 (+0,110 de reflectància) |
+| nir | **−50 m** | **−40 m** | 64,0 m | DN + 900 (+0,090 de reflectància) |
+
+- **Geomètrica:** els píxels no s'han mogut: la correlació de fase entre la matriu original i la distorsionada dona 0,00 px a les 5 finestres. El que ha canviat és la **georeferència**: l'origen de la transformació afí. Com que és una translació de píxels sencers, no s'ha remostrejat res. Les dues bandes s'han mogut en sentits oposats, i per tant queden desalineades entre elles 80 m est i 60 m nord (8 × 6 píxels), cosa que espatlla el NDWI.
+- **Radiomètrica:** un offset constant, amb guany 1,0000 exacte. Comparant tota la tesela, el 99,999 % dels píxels compleixen exactament DN_dist = DN_orig + 1100 (green) o + 900 (nir). Les úniques excepcions són uns pocs píxels amb DN_orig = 1 (2 en green, 1552 en nir).
+
+### RMSE de la línia de costa
+
+Línia de costa = contorn NDWI = 0 (subpíxel, `find_contours`); ground truth = ortofoto de l'ICGC del 09-06-2021 (dos dies abans de la imatge); transectes perpendiculars cada 10 m (1900 transectes, 19 km de costa del Llobregat a Castelldefels), com a `error_estimator.py`. Distància positiva = cap al mar.
+
+| Cas | RMSE | Biaix | Desviació |
+|---|---|---|---|
+| Original (Element84) | 9,58 m | +7,88 m | 5,44 m |
+| **Distorsionada** | **36,98 m** | +31,26 m | 19,76 m |
+| Només radiometria corregida | 49,13 m | +42,11 m | 25,30 m |
+| Només geometria corregida | 5,26 m | +0,25 m | 5,25 m |
+| Corregida (geometria + radiometria) | 9,58 m | +7,88 m | 5,44 m |
+
+![Costa distorsionada](resultats_costa/costa_distorsio.png)
+
+- **La distorsió multiplica l'error per ~4** (de 9,6 a 37,0 m). Gairebé tot és un biaix: la línia surt desplaçada uns 30 m mar endins.
+- **L'efecte dominant és el geomètric.** Amb les bandes desalineades 8 × 6 píxels, el NDWI combina píxels que no corresponen al mateix punt de terra.
+- **L'offset radiomètric, sol, desplaça el llindar del NDWI.** Sumar més a green que a nir apuja el NDWI de tots els píxels, i la línia NDWI = 0 es mou. Aplicat a les bandes ben alineades, en aquest cas compensa per casualitat el biaix de +7,9 m que ja té el llindar 0 a la imatge original (RMSE 5,3 m). No és una millora real: demostra que el llindar 0 no és l'òptim per a aquesta costa.
+- **Corregint les dues distorsions es recupera exactament el resultat original** (9,58 m), perquè la distorsió és una translació de píxels sencers més un offset constant, totes dues invertibles sense pèrdua.
