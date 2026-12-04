@@ -86,7 +86,7 @@ def search_catalog(catalog, max_cloud=None):
 
 
 # NOU: Selecció de 10 dates diferents sense núvols garantint Sentinel-2A, 2B i 2C
-def seleccionar_10_dates(items):
+'''def seleccionar_10_dates(items):
     """Selecciona 10 dates diferents sense núvols garantint almenys 1 imatge de Sentinel-2A, 2B i 2C."""
     #ordenem les imatges de menys a més núvols
     items_ordenats = sorted(items, key=lambda it: it.properties.get("eo:cloud_cover", 100))
@@ -130,7 +130,7 @@ def seleccionar_10_dates(items):
 
     #ordenem cronològicament per data
     seleccionats.sort(key=lambda it: it.datetime)
-    return seleccionats
+    return seleccionats'''
 
 
 def download_band(item, band, out_dir=OUTPUT_DIR):
@@ -266,7 +266,7 @@ if __name__ == "__main__":
         print(f"  {plataforma}: {abans} -> {despres} ({estat})")
 
     # NOU: Seleccionem 10 dates diferents sense núvols garantint Sentinel-2A, 2B i 2C
-    items = seleccionar_10_dates(items)
+    '''items = seleccionar_10_dates(items)
     print("\n10 dates seleccionades per a la calibració (amb 2A, 2B i 2C):")
     for it in items:
         print(f"  {it.datetime.strftime('%Y-%m-%d')} | {it.properties['platform']} | Núvols: {it.properties['eo:cloud_cover']:.2f} %")
@@ -309,7 +309,7 @@ if __name__ == "__main__":
         print(f"Temps per mes: {t_descarrega / months / 60:.1f} min")
         for n in [1, 6, 12, 24]:
             print(f"  {n:>2} mesos = {t_descarrega / months * n / 60:.1f} min")
-        print(f"Temps total del programa: {time.perf_counter() - t_programa:.1f} s")
+        print(f"Temps total del programa: {time.perf_counter() - t_programa:.1f} s")'''
 
     # Visualització RGB: desem les 10 imatges seleccionades en format PNG
     print("\nGenerant les 10 imatges RGB seleccionades:")
