@@ -270,6 +270,9 @@ if __name__ == "__main__":
     print("\n10 dates seleccionades per a la calibració (amb 2A, 2B i 2C):")
     for it in items:
         print(f"  {it.datetime.strftime('%Y-%m-%d')} | {it.properties['platform']} | Núvols: {it.properties['eo:cloud_cover']:.2f} %")
+'''
+    # Seleccionar únicamente la imagen con menos nubes
+    items = sorted(items, key=lambda it: it.properties.get("eo:cloud_cover", 100))[:1]
 
     if items:
         # Descarregar red, green, blue i nir de totes les imatges, sumant el que ocupen
@@ -295,10 +298,10 @@ if __name__ == "__main__":
         total_mb = total_bytes / 1024**2
 
         print(f"Fitxers: {4 * len(items)} | Total: {total_mb:.2f} MB | Per imatge (4 bandes): {total_mb / len(items) * 1024:.1f} KB")
-        print(f"Període: {months:.1f} mesos -> {total_mb / months:.2f} MB/mes")
+        #print(f"Període: {months:.1f} mesos -> {total_mb / months:.2f} MB/mes")
         #regla de tres: MB/mes * N
-        for n in [1, 6, 12, 24]:
-            print(f"  {n:>2} mesos = {total_mb / months * n:.2f} MB")
+        #for n in [1, 6, 12, 24]:
+            #print(f"  {n:>2} mesos = {total_mb / months * n:.2f} MB")
 
         # Temps i amplada de banda
         print(f"Temps de descàrrega: {t_descarrega:.1f} s ({t_descarrega / len(items):.2f} s per imatge)")
@@ -306,10 +309,10 @@ if __name__ == "__main__":
         #amplada de banda = MB / segons, *8 per passar de bytes a bits (Mbit/s)
         print(f"Amplada de banda: {net_mb / t_descarrega:.3f} MB/s = {net_mb * 8 / t_descarrega:.2f} Mbit/s")
         #mateixa regla de tres amb el temps, /60 per passar a minuts
-        print(f"Temps per mes: {t_descarrega / months / 60:.1f} min")
-        for n in [1, 6, 12, 24]:
-            print(f"  {n:>2} mesos = {t_descarrega / months * n / 60:.1f} min")
-        print(f"Temps total del programa: {time.perf_counter() - t_programa:.1f} s")'''
+        #print(f"Temps per mes: {t_descarrega / months / 60:.1f} min")
+        #for n in [1, 6, 12, 24]:
+            #print(f"  {n:>2} mesos = {t_descarrega / months * n / 60:.1f} min")
+        print(f"Temps total del programa: {time.perf_counter() - t_programa:.1f} s")
 
     # Visualització RGB: desem les 10 imatges seleccionades en format PNG
     print("\nGenerant les 10 imatges RGB seleccionades:")
