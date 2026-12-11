@@ -11,7 +11,7 @@
   "AREA_MAX_PX": 100,
   "EXTENSIO_MAX_PX": 25,
   "MARGE_COSTA_PX": 2,
-  "AIS_FONT": "vesselfinder",
+  "AIS_FONT": "csv",
   "AIS_CSV": "ais_skagen_2026-11-22.csv",
   "AIS_MAX_DESFASE_MIN": 30,
   "RADI_BASE_M": 200,

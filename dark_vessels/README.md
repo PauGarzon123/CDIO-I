@@ -105,7 +105,7 @@ Per fer una verificació completa cal AIS històric de l'hora de l'adquisició. 
 | `DIFUSIO_MAX` | 0,06 | difusió màxima de la vora |
 | `AREA_MAX_PX`, `EXTENSIO_MAX_PX` | 100, 25 | a partir d'aquí l'objecte és terra |
 | `MARGE_COSTA_PX` | 2 | marge al voltant de la terra |
-| `AIS_FONT` | `vesselfinder` | `vesselfinder` o `csv` |
+| `AIS_FONT` | `csv` | `vesselfinder` o `csv` (per defecte `csv`: prova de Skagen amb l'AIS danès inclòs al repositori) |
 | `AIS_CSV` | `ais_skagen_2026-11-22.csv` | fitxer per a `AIS_FONT = csv` |
 | `AIS_MAX_DESFASE_MIN` | 30 | finestra temporal AIS |
 | `RADI_BASE_M` | 200 | radi d'aparellament base |
