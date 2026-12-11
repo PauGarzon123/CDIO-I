@@ -1,0 +1,19 @@
+{
+  "CATALOG_URL": "https://earth-search.aws.element84.com/v1",
+  "MAX_CLOUD_COVER_PERCENTAGE": 20,
+  "RESOLUCIO_M": 20,
+  "B11_TERRA": 0.03,
+  "BLOC_FONS_PX": 64,
+  "C06_MIN": 0.03,
+  "K_SIGMA": 8,
+  "QUOCIENT_SWIR_MIN": 0.5,
+  "DIFUSIO_MAX": 0.06,
+  "AREA_MAX_PX": 100,
+  "EXTENSIO_MAX_PX": 25,
+  "MARGE_COSTA_PX": 2,
+  "AIS_FONT": "vesselfinder",
+  "AIS_CSV": "ais_skagen_2026-11-22.csv",
+  "AIS_MAX_DESFASE_MIN": 30,
+  "RADI_BASE_M": 200,
+  "VELOCITAT_FONDEJAT_KN": 0.5
+}

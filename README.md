@@ -4,6 +4,7 @@ Grup de l'assignatura CDIO I format per : Pau Garzon, Alex Tong, Guillem Ribas,S
 ## Tasques
 
 - [Tasca 2 — Descàrrega eficient d'imatges Sentinel-2](get_img/README.md)
+- [v0.9 Dark vessels — vaixells sense AIS amb Sentinel-2](dark_vessels/README.md)
 
 
 ##

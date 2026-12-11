@@ -1,0 +1,319 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[catalan]{babel}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{booktabs,graphicx,xcolor,enumitem,float,array,tabularx}
+\usepackage[most]{tcolorbox}
+\usepackage{listings}
+\lstset{language=Python,basicstyle=\ttfamily\footnotesize,backgroundcolor=\color{gray!8},frame=single,rulecolor=\color{gray!40},breaklines=true,columns=fullflexible,keepspaces=true,showstringspaces=false,commentstyle=\color{green!35!black},keywordstyle=\color{blue!60!black},aboveskip=6pt,belowskip=6pt}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+\setlist{itemsep=2pt,topsep=4pt}
+\setlength{\parskip}{4pt}
+\setlength{\parindent}{0pt}
+\newcommand{\fitxer}[1]{\texttt{\small #1}}
+\newtcolorbox{nota}[1][]{colback=gray!6,colframe=gray!50,boxrule=0.5pt,arc=2pt,left=6pt,right=6pt,top=4pt,bottom=4pt,#1}
+\graphicspath{{./}{../dark_vessels/}}
+
+\title{CDIO-I · v0.9 Dark vessels\\[2pt]\large Verificació del registre AIS de VesselFinder amb Sentinel-2}
+\author{Grup CDIO-I}
+\date{10 de desembre de 2026}
+
+\begin{document}
+\maketitle
+
+\section*{Resum}
+L'aplicatiu busca les imatges Sentinel-2 L2A d'una zona i d'un període i hi detecta els vaixells amb el nostre filtre (R = B06, G = B04, B = B11). Després els creua amb les posicions AIS de VesselFinder. Els vaixells que el satèl·lit veu i que no tenen posició AIS són \textbf{candidats a \emph{dark vessels}}, és a dir, vaixells que no transmeten la seva presència.
+
+\begin{itemize}
+  \item \textbf{Codi:} carpeta \fitxer{dark\_vessels/} de la branca \texttt{v0.9-dark\_vessels}. Sis fitxers Python i un \fitxer{config.json}, com les altres versions.
+  \item \textbf{Prova real amb AIS} (Skagen, Dinamarca, 22-11-2026, AIS oficial danès de l'hora exacta de la foto):
+    \begin{itemize}
+      \item de 7 deteccions, \textbf{6 són vaixells reals amb AIS}, a 16--112~m de la seva posició;
+      \item l'altra és probablement un núvol;
+      \item dels 10 vaixells AIS a mar oberta se'n detecten 6.
+    \end{itemize}
+  \item \textbf{Algesires} (mar en calma): 35 vaixells, tots a l'aigua. El creuament amb AIS sintètic classifica bé tots els casos.
+  \item \textbf{Limitació important:} l'API de VesselFinder només dona l'\emph{última} posició de cada vaixell i no accepta coordenades. Per verificar una imatge passada cal AIS històric, que el programa accepta en CSV (secció~\ref{sec:limitacions}).
+\end{itemize}
+
+\section{Com s'executa}
+\begin{verbatim}
+cd dark_vessels
+export VESSELFINDER_KEY=la_nostra_clau    # opcional
+python dark_vessels.py
+\end{verbatim}
+El programa demana:
+\begin{enumerate}
+  \item \textbf{La zona}, un rectangle en graus decimals (WGS84): latitud mínima (sud), latitud màxima (nord), longitud mínima (oest) i longitud màxima (est). Comprova que són dins de rang i que el mínim és més petit que el màxim.
+  \item \textbf{El període}: data d'inici i data final, en format \texttt{AAAA-MM-DD}.
+\end{enumerate}
+Exemple de sessió:
+\begin{verbatim}
+Zona de treball (rectangle, graus decimals):
+  Latitud mínima  (sud): 36.03
+  Latitud màxima  (nord): 36.18
+  Longitud mínima (oest): -5.45
+  Longitud màxima (est): -5.25
+Període:
+  Data d'inici (AAAA-MM-DD): 2026-11-16
+  Data final   (AAAA-MM-DD): 2026-11-16
+[1] Cercant imatges Sentinel-2 L2A...
+  1 passos amb menys d'un 20 % de núvols
+[2] Carregant posicions AIS...
+[3] 2026-11-16_sentinel-2b (2 tiles)
+\end{verbatim}
+Per a cada adquisició, el programa desa a \fitxer{resultats/}:
+\begin{itemize}
+  \item una figura amb la composició i les deteccions;
+  \item un CSV amb cada vaixell: hora, satèl·lit, lat, lon, llargada, àrea, estat, i MMSI i nom si té AIS.
+\end{itemize}
+Al final escriu un \fitxer{resum.csv} amb el recompte per imatge.
+
+\section{Diagrama d'arquitectura del flux de dades}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.86\textwidth]{diagrama_dark_vessels.pdf}
+\caption{Flux de dades. En blau, les fonts externes; en gris, els mòduls del programa; en verd, les sortides.}
+\end{figure}
+
+El flux té dues branques independents, que s'ajunten a \fitxer{comparacio.py}:
+\begin{itemize}
+  \item \textbf{Branca Sentinel-2:} la cerca STAC retorna els tiles que toquen el rectangle. Dels COG d'AWS se'n llegeix només la finestra necessària. \fitxer{sentinel.py} en fa un mosaic a la quadrícula de treball i \fitxer{deteccio.py} en treu els vaixells.
+  \item \textbf{Branca AIS:} \fitxer{ais.py} demana les posicions a VesselFinder (o les llegeix d'un CSV) i es queda amb les de la zona.
+\end{itemize}
+L'hora de cada adquisició viatja amb les deteccions, perquè el creuament la necessita.
+
+\section{Funcions de l'aplicatiu}
+
+\subsection{\fitxer{dark\_vessels.py} (programa principal)}
+\begin{itemize}
+  \item \texttt{demana\_zona()}, \texttt{demana\_periode()}: entrada de dades per teclat amb validació (rang, ordre i format de data). Si una dada és incorrecta, la torna a demanar.
+  \item \texttt{main()}: llegeix \fitxer{config.json}, fa la cerca, carrega l'AIS una sola vegada i, per a cada adquisició, executa lectura \(\to\) detecció \(\to\) creuament \(\to\) sortides.
+  \item \texttt{figura()}: dibuixa la composició B06/B04/B11 i hi marca les deteccions:
+    \begin{itemize}
+      \item cercle verd: amb AIS;
+      \item cercle vermell: dark;
+      \item cercle groc: sense verificar;
+      \item creu cian: AIS sense detecció.
+    \end{itemize}
+\end{itemize}
+
+\subsection{\fitxer{sentinel.py}}
+\begin{itemize}
+  \item \texttt{cerca\_imatges(config, bbox, inici, final)}: cerca STAC a Element84 (\texttt{sentinel-2-l2a}) amb el rectangle, les dates i el filtre de núvols (\texttt{eo:cloud\_cover}). Agrupa els ítems per (dia, satèl·lit): quan el rectangle toca diversos tiles, un mateix pas en té més d'un.
+  \item \texttt{quadricula(bbox, resolucio)}: crea la quadrícula de treball a la zona UTM del centre del rectangle, amb píxels de 20~m.
+  \item \texttt{llegeix\_pas(items, ...)}: per a cada banda i cada tile, llegeix només la finestra que toca la zona i la reprojecta a la quadrícula comuna:
+    \begin{itemize}
+      \item SCL amb veí més proper, perquè és una classe;
+      \item B04 promitjant, de 10 a 20~m.
+    \end{itemize}
+    Després omple els forats d'un tile amb l'altre. Retorna reflectància: \(\rho = DN/10000\), perquè Element84 ja ha tret l'offset de la baseline 04.00, com vam veure a la sessió 18.
+  \item \texttt{pixel\_a\_latlon()}: passa de (fila, columna) a latitud i longitud.
+\end{itemize}
+
+\subsection{\fitxer{deteccio.py}}
+\begin{itemize}
+  \item \texttt{detecta\_vaixells(bandes, config)}: retorna la llista de vaixells (fila, columna, àrea, llargada, contrast, quocient SWIR i difusió de la vora) i la màscara de mar. L'algorisme s'explica a la secció~\ref{sec:algorismes}.
+  \item \texttt{fons\_local(x, mar, bloc)}: mediana i \(\sigma\) robusta de la banda sobre el mar, per blocs de 64~px, interpolades a tota la imatge.
+  \item \texttt{difusio\_vora(...)}: contrast mitjà en un anell de 40--120~m al voltant d'un objecte.
+  \item \texttt{extensio(...)}: costat llarg de la caixa de cada objecte.
+\end{itemize}
+
+\subsection{\fitxer{ais\_dinamarca.py}}
+Converteix l'AIS històric gratuït de l'Agència Marítima Danesa (\url{http://aisdata.ais.dk}, un zip per dia de \(\sim\)570~MB) al CSV de l'aplicatiu. Llegeix el zip en \emph{streaming}, a trossos d'un milió de files, i només guarda les posicions de la zona i de la finestra temporal, a més de només vaixells (classes A i B). Per a Skagen, el resultat són 32\,130 posicions de 83 vaixells.
+
+\subsection{\fitxer{ais.py}}
+\begin{itemize}
+  \item \texttt{ais\_vesselfinder(config)}: crida\\ \texttt{GET https://api.vesselfinder.com/livedata}\\ amb els paràmetres \texttt{userkey}, \texttt{format=json} i \texttt{interval}.
+    \begin{itemize}
+      \item La clau es llegeix de la variable d'entorn\\ \texttt{VESSELFINDER\_KEY}, perquè no acabi a GitHub.
+      \item Els errors de l'API arriben amb HTTP 200 i el cos \texttt{\{"error": "..."\}}: es detecten i el programa continua només amb la detecció.
+      \item Mostra els crèdits que queden (capçalera \texttt{X-API-BALANCE-NEW}).
+    \end{itemize}
+  \item \texttt{ais\_csv(fitxer)}: alternativa amb un CSV que tingui els mateixos camps que l'API (\texttt{MMSI}, \texttt{TIMESTAMP}, \texttt{LATITUDE}, \texttt{LONGITUDE}, \texttt{SPEED}).
+  \item \texttt{carrega\_ais(config, bbox, ...)}: tria la font, normalitza el temps a UTC i filtra pel rectangle amb un marge de 200~m. Un vaixell detectat a la vora pot tenir l'antena just a fora.
+\end{itemize}
+
+\subsection{\fitxer{comparacio.py}}
+\begin{itemize}
+  \item \texttt{ais\_comparables(ais, instant, config)}: es queda amb les posicions útils per a una adquisició, en deixa \textbf{una per vaixell} (la més propera en el temps; l'AIS de classe A emet cada 2--10~s) i calcula el radi de cerca de cadascuna.
+  \item \texttt{creua(deteccions, ais, instant, config)}: calcula la distància (haversine) entre cada detecció i cada posició AIS, aparella un a un i classifica cada detecció. Retorna també les posicions AIS sense detecció.
+  \item \texttt{distancia\_m()}: distància de haversine sobre una esfera de 6371~km.
+\end{itemize}
+
+\section{Especificacions}
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{5cm}X}
+\toprule
+\textbf{Paràmetre} & \textbf{Valor} \\
+\midrule
+Satèl·lits & Sentinel-2A, 2B i 2C (MSI) \\
+Producte & L2A (reflectància BOA, correcció atmosfèrica sen2cor), catàleg STAC d'Element84, COG a AWS \\
+Bandes & B06 (740~nm, 20~m) \(\to\) R; B04 (665~nm, 10~m) \(\to\) G; B11 (1610~nm, 20~m) \(\to\) B; SCL (20~m) per als núvols \\
+\textbf{Resolució de treball} & \textbf{20~m} (la de B06 i B11). B04 es promitja de 10 a 20~m. \\
+Quadrícula & UTM, zona del centre del rectangle (WGS84). Mosaic automàtic de tiles i zones \\
+Revisita & \(\sim\)3 dies amb els tres satèl·lits (sessió 19); només de dia \\
+Vaixell mínim detectable & \(\sim\)20--30~m de llargada (1 píxel brillant). Els més petits es poden perdre \\
+Vaixell màxim & 500~m de llargada i 4~ha de superfície; per sobre, l'objecte es considera terra \\
+Llindars & contrast a B06 sobre el fons local \(>\max(0{,}03;\,8\sigma)\); quocient SWIR \(\geq0{,}5\); difusió de la vora \(<0{,}06\); terra: \(\rho_{B11}>0{,}03\) \\
+Rendiment mesurat (Skagen, AIS real) & precisió 6/7; exhaustivitat a mar oberta 6/10 (6/8 mercants i petroliers) \\
+Precisió de posició & \(\sim\)10--20~m: geolocalització de Sentinel-2 (\(\sim\)3~m, sessió 18) més el centre subpíxel d'un objecte de 20~m \\
+Mida de la llargada & \(\pm\)20~m (1 píxel). És el costat llarg de la caixa: subestima els vaixells en diagonal \\
+Font AIS & API VesselFinder (\texttt{livedata}, de pagament per crèdits) o CSV històric \\
+Finestra temporal AIS & \(\pm\)30~min; radi \(200\,\mathrm{m}+v\,|\Delta t|\) \\
+Vaixells parats & \(v<0{,}5\) nusos: es comparen encara que l'AIS sigui d'un altre moment, amb un radi de 200~m \\
+Temps d'execució & \(\sim\)1 min per adquisició per a un rectangle de 18~\(\times\)~17~km \\
+Dependències & \fitxer{pystac-client}, \fitxer{rasterio}, \fitxer{scipy}, \fitxer{pyproj}, \fitxer{pandas}, \fitxer{requests}, \fitxer{matplotlib}: totes ja eren a \fitxer{requirements.txt} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\section{Algorismes utilitzats}\label{sec:algorismes}
+
+\subsection*{1. Composició en fals color pròpia (B06, B04, B11)}
+L'aigua absorbeix gairebé tota la radiació infraroja. A B06 (red edge, 740~nm) i a B11 (SWIR, 1610~nm), el mar té una reflectància inferior a 0,01 (a Algesires, la mediana és 0,0001), mentre que un vaixell en té 0,04--0,27. Per tant, a la composició:
+\begin{itemize}
+  \item el mar surt negre;
+  \item els vaixells surten blancs o grisos, perquè són brillants a les tres bandes;
+  \item la vegetació surt magenta (molt B06 i B11, poc B04);
+  \item les zones urbanes surten blanques.
+\end{itemize}
+B04 aporta poc al contrast (sobre l'aigua també és fosca), però ajuda a distingir la vegetació (magenta) dels vaixells i les zones urbanes (blancs).
+
+\subsection*{2. Màscara de mar amb el SWIR}
+Per separar terra i mar es fa servir la banda B11. És la mateixa idea que el \textbf{MNDWI} (índex d'aigua amb verd i SWIR), però amb una sola banda, perquè l'aigua és fosca al SWIR.
+\begin{itemize}
+  \item Els objectes \emph{grans} amb \(\rho_{B11}>0{,}03\) (\(\geq\)100 píxels o més de 25 píxels de llarg) són terra: costa, molls, espigons, illes.
+  \item La terra s'eixampla 2 píxels (dilatació morfològica, 40~m), per descartar els objectes enganxats a la costa.
+\end{itemize}
+
+\begin{nota}
+\textbf{Per què no el NDWI ni la SCL.} El NDWI \((B03-B08)/(B03+B08)\) necessita dues bandes que no són al nostre filtre, i un vaixell també surt amb NDWI negatiu. La classificació SCL de la L2A (classe 6 = aigua) l'hem provada al port d'Algesires: marca com a aigua bona part dels molls i les terminals, i hi apareixen desenes de falsos vaixells. La SCL només es fa servir per descartar núvols (classes 8, 9 i 10) i ombres de núvol (classe 3).
+\end{nota}
+
+\subsection*{3. Fons local adaptatiu}
+La primera versió feia servir llindars fixos (\(\rho_{B06}>0{,}04\)). A Algesires funcionava, però a Skagen, en ple novembre, va donar 1914 ``vaixells''. El fons del mar depèn molt de l'escena:
+\begin{center}
+\small
+\begin{tabular}{lccc}
+\toprule
+Escena & Elevació solar & B06 del mar (mediana \(\pm\) \(\sigma\)) & Estat del mar \\
+\midrule
+Algesires, 16-11-2026 & 34° & \(0{,}0001\pm0{,}0000\) & en calma \\
+Skagen, 22-11-2026 & 12° & \(0{,}018\pm0{,}004\) & mogut, ple d'escuma \\
+\bottomrule
+\end{tabular}
+\end{center}
+Per això el detector treballa amb el \textbf{contrast} respecte al fons local. La imatge es divideix en blocs de 64~px (1,3~km) i, en cada bloc, es calculen sobre els píxels de mar:
+\begin{itemize}
+  \item la mediana;
+  \item la desviació robusta \(\sigma=1{,}4826\cdot\mathrm{MAD}\), que no es veu afectada pels mateixos vaixells.
+\end{itemize}
+Tots dos valors s'interpolen a tota la imatge. Un píxel és candidat si
+\[
+\rho_{B06}-\mathrm{fons}_{B06} > \max(0{,}03;\ 8\sigma).
+\]
+És la idea dels detectors CFAR (\emph{constant false alarm rate}) que es fan servir en radar.
+
+\subsection*{4. Detecció d'objectes i filtres}
+\begin{enumerate}
+  \item Els candidats s'eixamplen 1 píxel i s'etiqueten els components connexos amb 8 veïns, amb la funció \texttt{label} de \texttt{scipy.ndimage}. Així un vaixell i la seva estela, o un vaixell partit en dos per la quadrícula, compten com un sol objecte.
+  \item Un objecte és un vaixell si compleix cinc condicions:
+    \begin{itemize}
+      \item \textbf{mida:} \(<\)100~px i \(\leq\)25~px de llarg;
+      \item \textbf{costa:} no toca la terra eixamplada;
+      \item \textbf{núvol:} menys de la meitat dels seus píxels són núvol o ombra segons la SCL;
+      \item \textbf{quocient SWIR} = contrast B11 / contrast B06 \(\geq0{,}5\). L'escuma de les ones absorbeix al SWIR i un casc metàl·lic no. Mesurat: als vaixells d'Algesires la mediana és 0,72; als objectes de Skagen (gairebé tots escuma), 0,25;
+      \item \textbf{difusió de la vora} \(<0{,}06\): és el contrast mitjà en un anell de 40--120~m al voltant de l'objecte, dividit pel contrast de l'objecte. Un vaixell té la vora neta sobre el mar fosc (\(\leq\)0,02 en 35 de 36 vaixells d'Algesires). Un núvol petit que la SCL no ha marcat té una vora difusa (0,07--0,40 a Skagen).
+    \end{itemize}
+  \item \textbf{Posició:} centre de masses ponderat pel contrast, amb precisió subpíxel. Es passa a latitud i longitud amb la transformació afí i \fitxer{pyproj}.
+\end{enumerate}
+
+\subsection*{5. Creuament amb l'AIS}
+\begin{itemize}
+  \item \textbf{Distància:} fórmula de haversine.
+  \item \textbf{Radi variable:} \(R=200\,\mathrm{m}+v\,|\Delta t|\). Els 200~m cobreixen l'error de posició del satèl·lit, la quadrícula de 20~m i la distància entre l'antena GPS i el centre del vaixell, que en un vaixell gran pot ser de fins a 200~m. El terme \(v\,|\Delta t|\) és el que pot haver navegat el vaixell entre l'adquisició i la posició AIS.
+  \item \textbf{Assignació un a un (\emph{greedy}):} s'ordenen totes les parelles per distància i s'accepten de la més propera a la més llunyana, sense repetir cap detecció ni cap posició AIS. Així, dos vaixells propers no s'aparellen amb la mateixa posició.
+  \item \textbf{Classificació:} \texttt{amb AIS}, \texttt{dark (candidat)}, \texttt{sense verificar} (no hi ha AIS de l'hora de l'adquisició) o \texttt{sense AIS} (no hi ha cap font).
+\end{itemize}
+
+\subsection*{6. Algorismes que no hem fet servir}
+\begin{itemize}
+  \item \textbf{NL-means denoising:} el que fa fallar la detecció no és soroll aleatori, sinó l'escuma de les ones: objectes reals d'1--5 píxels, de la mateixa mida que un vaixell petit. El NL-means promitja píxels semblants: no separaria escuma i vaixells, i suavitzaria els vaixells petits. El fons local i el quocient SWIR fan aquesta feina.
+  \item \textbf{S2DR3 (superresolució a 1~m):} donaria la forma dels vaixells, però és un model generatiu: pot inventar detalls i fins i tot objectes, i en un aplicatiu de verificació un vaixell inventat és un error greu. A més, és lent. Seria una millora per \emph{caracteritzar} els vaixells detectats (tipus, mida), no per detectar-los.
+  \item \textbf{NDVI:} no aporta res sobre el mar.
+\end{itemize}
+
+\section{Proves}
+
+\subsection*{Prova real: Skagen (Dinamarca), 22-11-2026}
+La zona de Skagen té un fondeig i un port pesquer. L'Agència Marítima Danesa publica gratuïtament tot l'AIS de cada dia. Hem baixat el del 22-11-2026 (567~MB) i n'hem tret les posicions de la zona entre 10:14 i 11:14 UTC: 83 vaixells. La imatge és de Sentinel-2C, a les 10:44:41 UTC. Per a cada vaixell es fa servir la posició més propera a l'hora de la foto: la mediana del desfasament és de 4~s.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.78\textwidth]{resultats/2026-11-22_sentinel-2c.png}
+\caption{Skagen, 22-11-2026. Verd: detecció amb AIS. Vermell: detecció sense AIS. Creu cian: posició AIS sense detecció (el grup gran és el port pesquer).}
+\end{figure}
+
+\begin{center}
+\small
+\begin{tabular}{llrl}
+\toprule
+Detecció & Vaixell AIS & Distància & Tipus \\
+\midrule
+1 & \textit{Stena Promise} & 94~m & petrolier \\
+2 & \textit{Trackhound} & 58~m & mercant \\
+3 & \textit{Hilda Knutsen} & 112~m & petrolier \\
+4 & \textit{Dan Sabia} & 54~m & petrolier \\
+5 & \textit{Alfa Finlandia} & 79~m & petrolier \\
+6 & \textit{Alma} & 16~m & mercant \\
+7 & --- (\texttt{dark (candidat)}) & --- & taca difusa al costat de núvols petits \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{itemize}
+  \item \textbf{Precisió: 6 de 7.} Les 6 deteccions amb AIS són vaixells reals. Les distàncies (16--112~m) són coherents amb la distància entre l'antena GPS i el centre d'un vaixell de 150--250~m. La setena, per l'aspecte, és segurament un núvol petit, no un dark vessel.
+  \item \textbf{Vaixells AIS no detectats (77):}
+    \begin{itemize}
+      \item 67 són al port de Skagen o a tocar de la costa (46 pesquers amarrats). No es poden detectar per disseny, perquè toquen la terra.
+      \item 6 són fora de la imatge, a la vora del rectangle.
+      \item \textbf{4 són a mar oberta}: dos remolcadors (un de petit i fosc al SWIR, un altre a 350~m del port) i dos vaixells grans, el \textit{Amak Swan} (petrolier, 10,4 nusos) i el \textit{Sky Dolphin} (mercant, 5,5 nusos). Aquests dos últims es veuen a la imatge (contrast 0,12--0,16), però el filtre SWIR els rebutja (quocient 0,33 i 0,20): l'estela d'escuma dels vaixells en marxa abaixa el quocient. A més, la SCL els marca com a núvol (classe 8).
+    \end{itemize}
+  \item \textbf{Exhaustivitat a mar oberta: 6 de 10} (6 de 8 si es compten només els mercants i petroliers).
+  \item \textbf{Per què no s'ha afinat més:} amb l'AIS com a veritat de terreny, hi ha més de 100 objectes sense AIS (escuma) amb el mateix quocient i contrast que els dos vaixells perduts, 22 d'ells a més de 2~km de la costa. Afluixar el filtre per recuperar-los afegiria desenes de falsos dark vessels. En un aplicatiu de verificació això és pitjor que perdre algun vaixell, així que s'ha prioritzat la precisió. Tampoc s'han ajustat els llindars a la mateixa escena que fa de prova, per no sobreajustar.
+\end{itemize}
+
+\subsection*{Algesires (Espanya), 16-11-2026, mar en calma}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.72\textwidth]{resultats/2026-11-16_sentinel-2b.png}
+\caption{Badia d'Algesires, 16-11-2026, Sentinel-2B (2 tiles). 35 vaixells, sense AIS: no hi ha AIS històric gratuït per a Espanya.}
+\end{figure}
+\begin{itemize}
+  \item \textbf{Detecció:} 35 vaixells. A la figura s'ha comprovat que tots són a l'aigua i cap a terra ni als molls. Els vaixells amarrats no es detecten, per disseny.
+  \item \textbf{Creuament amb AIS sintètic} (fet amb la versió anterior del detector, de 41 deteccions):
+    \begin{itemize}
+      \item Muntatge: se n'han tret 10; les altres 31 s'han convertit en posicions AIS mogudes fins a 100~m i desfasades fins a \(\pm\)5~min; s'hi han afegit 3 vaixells AIS inexistents.
+      \item Resultat: 31 amb AIS (tots amb el MMSI correcte), 10 dark (exactament els trets) i 3 AIS sense detecció.
+      \item Error trobat i corregit: un vaixell de la vora sortia com a dark perquè la seva posició AIS era just fora del rectangle. Ara l'AIS es filtra amb els límits reals de la quadrícula i un marge de 200~m.
+    \end{itemize}
+  \item \textbf{API de VesselFinder:} provada amb una clau falsa. Retorna \texttt{Invalid Userkey!} i el programa continua només amb la detecció. \textbf{No s'ha pogut provar amb dades reals}, perquè no tenim clau.
+\end{itemize}
+
+\section{Limitacions}\label{sec:limitacions}
+\begin{itemize}
+  \item \textbf{L'API de VesselFinder no té històric.} Segons la documentació, \texttt{livedata} i \texttt{vessels} només retornen l'última posició, i el paràmetre \texttt{interval} només filtra per edat. Per a una imatge passada, només es poden comparar els vaixells que encara són fondejats; la resta de deteccions surten com a \texttt{sense verificar}.
+  \item \textbf{Latència de Sentinel-2.} A la sessió 19 vam mesurar que la L2A tarda una mediana de 6,6~h a ser al catàleg. Encara que s'executi el programa just quan surt la imatge, l'AIS de VesselFinder serà d'unes hores després.
+  \item \textbf{No accepta coordenades.} La zona de \texttt{livedata} la fixa la subscripció; nosaltres només podem filtrar el que ens retorna.
+  \item \textbf{Solució:} fer servir AIS històric de l'hora de l'adquisició en un CSV (\texttt{"AIS\_FONT": "csv"}). El programa ja està preparat per fer-ho, i \fitxer{ais\_dinamarca.py} ho fa per a aigües daneses.
+  \item \textbf{Fals dark.} Un vaixell que transmet però que no apareix a les dades (cobertura terrestre de VesselFinder, \texttt{SRC = TER}, o un vaixell petit de classe B) surt com a dark. Per això s'anomenen \emph{candidats}.
+  \item \textbf{Mar mogut i Sol baix.} Amb aquestes tres bandes, un vaixell en marxa (amb estela) i l'escuma de les ones tenen una signatura semblant. El detector prioritza la precisió i perd alguns vaixells en marxa (2 de 8 de grans a Skagen).
+  \item \textbf{Fals vaixell.} Plataformes, boies grans, roques aïllades o restes de núvol no marcats per la SCL. Les estructures fixes es podrien filtrar amb una llista de posicions conegudes.
+  \item \textbf{Només de dia i sense núvols:} és un sensor òptic. El radar (Sentinel-1) no té aquestes limitacions.
+\end{itemize}
+
+\end{document}

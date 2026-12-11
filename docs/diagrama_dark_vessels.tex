@@ -1,0 +1,53 @@
+\documentclass[border=8pt]{standalone}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds}
+\begin{document}
+\begin{tikzpicture}[
+  font=\small\sffamily,
+  node distance=7mm and 9mm,
+  box/.style={draw, rounded corners=2pt, align=center, minimum height=11mm, text width=33mm, fill=white},
+  ext/.style={box, fill=blue!7, draw=blue!50!black},
+  proc/.style={box, fill=gray!8},
+  sortida/.style={box, fill=green!8, draw=green!40!black},
+  user/.style={box, fill=orange!10, draw=orange!60!black},
+  arr/.style={-{Stealth[length=2.2mm]}, thick},
+  lbl/.style={font=\scriptsize\sffamily, fill=white, inner sep=1pt}
+]
+% Entrada
+\node[user] (in) at (0,0) {\textbf{Usuari}\\rectangle (lat/lon mín./màx.)\\data inici -- data final};
+\node[user] (cfg) at (9,0) {\textbf{config.json}\\llindars, núvols,\\font AIS, radis};
+
+% Columna Sentinel-2
+\node[ext, below=of in] (stac) {\textbf{STAC Element84}\\cerca Sentinel-2 L2A\\per zona, dates i núvols};
+\node[ext, below=of stac] (cog) {\textbf{COG a AWS S3}\\B06, B04, B11, SCL\\(només la finestra)};
+\node[proc, below=of cog] (sent) {\textbf{sentinel.py}\\mosaic de tiles\\quadrícula UTM 20 m};
+\node[proc, below=of sent] (det) {\textbf{deteccio.py}\\màscara de mar (B11)\\contrast vs fons local\\filtres: mida, costa,\\núvol, SWIR, vora};
+
+% Columna AIS
+\node[ext] (vf) at (9,-3.6) {\textbf{API VesselFinder}\\\texttt{livedata} + userkey\\o \textbf{CSV} AIS històric\\(\texttt{ais\_dinamarca.py})};
+\node[proc, below=of vf] (ais) {\textbf{ais.py}\\posicions AIS\\filtre per zona};
+
+% Unió
+\node[proc] (cmp) at (4.5,-11.2) {\textbf{comparacio.py}\\finestra $\pm$30 min\\radi $200\,\mathrm{m}+v\,|\Delta t|$\\aparellament 1 a 1};
+\node[sortida, below=of cmp] (res) {\textbf{resultats/}\\CSV + figura per imatge\\\texttt{resum.csv}};
+\node[sortida, left=of res] (dark) {\textbf{Dark vessels}\\deteccions sense AIS};
+\node[sortida, right=of res] (ghost) {\textbf{AIS sense detecció}\\vaixells petits, núvols\\o posicions dubtoses};
+
+\draw[arr] (in) -- node[lbl, right]{bbox, dates} (stac);
+\draw[arr] (cfg.south west) -- (stac.east);
+\draw[arr] (cfg) -- node[lbl, right]{font AIS, clau} (vf);
+\draw[arr] (stac) -- node[lbl, right]{ítems (tiles)} (cog);
+\draw[arr] (cog) -- node[lbl, right]{finestres} (sent);
+\draw[arr] (sent) -- node[lbl, right]{reflectància + SCL} (det);
+\draw[arr] (vf) -- node[lbl, right]{JSON / CSV} (ais);
+\draw[arr] (det.south) |- node[lbl, pos=0.25, left]{lat, lon, mida, hora} (cmp.west);
+\draw[arr] (ais.south) |- node[lbl, pos=0.25, right]{MMSI, $t$, lat, lon, $v$} (cmp.east);
+\draw[arr] (cmp) -- (res);
+\draw[arr] (res) -- (dark);
+\draw[arr] (res) -- (ghost);
+
+\end{tikzpicture}
+\end{document}
